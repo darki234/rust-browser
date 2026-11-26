@@ -770,13 +770,11 @@ body[data-wall="night"] .aurora i:nth-child(3) { --blob: #0d47a1; }
 :root[data-theme="light"] body[data-wall="sunset"] #start { background: #fff3ee; }
 :root[data-theme="light"] body[data-wall="ocean"] #start { background: #eef7fb; }
 :root[data-theme="light"] body[data-wall="forest"] #start { background: #f0f7f1; }
-body:is([data-wall="mono"], [data-wall="image"], [data-wall="video"], [data-wall="waves"],
+body:is([data-wall="mono"], [data-wall="image"], [data-wall="waves"],
   [data-wall="stars"], [data-wall="particles"], [data-wall="flow"]) .aurora { display: none; }
 
 /* ---------- живые обои ---------- */
 
-#wall video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-body:not([data-wall="video"]) #wall video { display: none; }
 #wallcanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 body:not(:is([data-wall="stars"], [data-wall="particles"])) #wallcanvas { display: none; }
 
@@ -835,8 +833,6 @@ body.wall-contrast #wallbtn { color: #fff; background: rgba(0, 0, 0, .3); border
   radial-gradient(2px 2px at 75% 65%, var(--accent), transparent), radial-gradient(2px 2px at 35% 70%, var(--accent), transparent),
   linear-gradient(28deg, transparent 49%, color-mix(in srgb, var(--accent) 40%, transparent) 50%, transparent 51%), #0c0e18; }
 .w-flow { background: conic-gradient(from 40deg, var(--accent), var(--accent-2), var(--accent-3), var(--accent)); filter: saturate(1.1); }
-.w-video { background: linear-gradient(135deg, #2b2d3a, #15161c); }
-.w-video span { color: #fff; }
 
 /* своё фото: на весь экран, с затемнением для читаемости */
 #wall {
@@ -1982,13 +1978,8 @@ body.glass #hubnav, body.glass .card { background: var(--glass-surface-2); }
 .pw-chip button:hover { background: var(--press); color: var(--text); }
 
 /* ---------- галерея живых обоев ---------- */
-.livetile { background: #111; }
-.livetile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
-.livetile span { color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
 .wallcredit { padding: 0 18px 14px; color: var(--muted); }
 .wallcredit a { color: var(--accent); }
-.livetile::after { content: ""; position: absolute; inset: 40% 0 0; background: linear-gradient(transparent, rgba(0, 0, 0, .65)); pointer-events: none; }
-.livetile span, .livetile em { z-index: 1; }
 
 /* ---------- расширения ---------- */
 #extbtn { display: none; }

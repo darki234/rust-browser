@@ -373,16 +373,6 @@ await check('менеджер паролей сохраняет и подста�
   }
 });
 
-await check('видеообои из галереи играют', async () => {
-  const walls = await ui.evaluate('(S.settings.liveWalls || []).length');
-  if (!walls) throw new Error('галерея пуста: запустите assets/walls/fetch.ps1');
-  const before = await tabsCount();
-  await ui.evaluate("send('set', { key: 'wallpaper', value: 'live:snow' }); send('new_tab')");
-  await waitFor(() => ui.evaluate("document.body.dataset.wall === 'video' && $('#wallvideo').readyState >= 2 && !$('#wallvideo').paused"), 10000);
-  await ui.evaluate("send('set', { key: 'wallpaper', value: 'aurora' }); send('close_tab', { id: S.active })");
-  await waitFor(async () => (await tabsCount()) === before);
-});
-
 await check('синхронизация: код связки, обмен с телефоном по сети, диск WebDAV', async () => {
   let stage = 0;
   try {

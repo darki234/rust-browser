@@ -1,6 +1,6 @@
 ﻿# Сборка всего для релиза: powershell -ExecutionPolicy Bypass -File installer\build.ps1
 # Кладёт в папку dist:
-#   RustBrowser-Setup-<версия>.exe    — установщик для людей (с видеообоями)
+#   RustBrowser-Setup-<версия>.exe    — установщик для людей
 #   RustBrowser-<версия>-portable.exe — сам браузер: по нему обновляются установленные копии
 #   RustBrowser-<версия>.apk          — версия для Android (если собрана)
 $ErrorActionPreference = 'Stop'

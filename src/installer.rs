@@ -1,7 +1,7 @@
 //! Установка в систему и обновление.
 //!
 //! Установка — без прав администратора, только для текущего пользователя:
-//! %LOCALAPPDATA%\Programs\Rust Browser (exe и видеообои), ярлыки в «Пуске» и на рабочем
+//! %LOCALAPPDATA%\Programs\Rust Browser, ярлыки в «Пуске» и на рабочем
 //! столе, запись в «Параметры → Приложения» (оттуда же удаление).
 //!
 //! Обновление: своего сервера нет, поэтому браузер следит за «источником» — exe, из
@@ -42,29 +42,14 @@ fn same_path(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-/// Копирует браузер и видеообои, создаёт ярлыки и запись для удаления.
-pub fn install(walls_from: Option<&Path>) -> Result<PathBuf, String> {
+/// Копирует браузер, создаёт ярлыки и запись для удаления.
+pub fn install() -> Result<PathBuf, String> {
     let dir = install_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("не создать папку: {e}"))?;
     let target = dir.join(EXE_NAME);
     let source = current_exe();
     if !same_path(&source, &target) {
         replace_exe(&source, &target)?;
-    }
-    if let Some(walls) = walls_from.filter(|w| w.is_dir()) {
-        let into = dir.join("wallpapers");
-        let _ = fs::create_dir_all(&into);
-        for entry in fs::read_dir(walls).into_iter().flatten().flatten() {
-            let name = entry.file_name();
-            let lower = name.to_string_lossy().to_lowercase();
-            if lower.ends_with(".webm") || lower == "credits.json" {
-                let to = into.join(&name);
-                let same = fs::metadata(&to).ok().map(|m| m.len()) == entry.metadata().ok().map(|m| m.len());
-                if !same {
-                    let _ = fs::copy(entry.path(), to);
-                }
-            }
-        }
     }
     let start_menu = std::env::var_os("APPDATA")
         .map(PathBuf::from)
@@ -141,6 +126,10 @@ pub fn replace_exe(source: &Path, target: &Path) -> Result<(), String> {
 pub fn cleanup_old() {
     let old = current_exe().with_extension("old");
     let _ = fs::remove_file(old);
+    // видеообоев больше нет — их папку в установленной копии убираем (около 120 МБ)
+    if is_installed_copy() {
+        let _ = fs::remove_dir_all(install_dir().join("wallpapers"));
+    }
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -255,28 +244,8 @@ pub fn apply_update(source: &Path) -> Result<(), String> {
     if bytes.len() < 1_000_000 || !bytes.starts_with(b"MZ") || !bytes.windows(marker.len()).any(|w| w == marker.as_slice()) {
         return Err("это не сборка Rust Browser".into());
     }
-    replace_exe(source, &exe)?;
-    // видеообои, если источник — папка проекта с assets/walls
-    if is_installed_copy() {
-        let walls = source.ancestors().skip(1).take(5).map(|d| d.join("assets").join("walls")).find(|d| d.is_dir());
-        if let Some(walls) = walls {
-            let _ = install_walls_only(&walls);
-        }
-    }
-    Ok(())
-}
+    replace_exe(source, &exe)
 
-fn install_walls_only(walls: &Path) -> std::io::Result<()> {
-    let into = install_dir().join("wallpapers");
-    fs::create_dir_all(&into)?;
-    for entry in fs::read_dir(walls)?.flatten() {
-        let name = entry.file_name();
-        let lower = name.to_string_lossy().to_lowercase();
-        if (lower.ends_with(".webm") || lower == "credits.json") && !into.join(&name).exists() {
-            fs::copy(entry.path(), into.join(&name))?;
-        }
-    }
-    Ok(())
 }
 
 fn desktop_dir() -> Option<PathBuf> {

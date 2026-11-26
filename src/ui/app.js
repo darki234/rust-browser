@@ -1213,7 +1213,7 @@ const WALLS = [
   ['waves', 'Волны', true], ['stars', 'Звёзды', true], ['particles', 'Частицы', true], ['flow', 'Переливы', true],
 ];
 // фон, на котором белый текст читается лучше тёмного
-const CONTRAST_WALLS = ['image', 'video', 'stars', 'particles', 'flow'];
+const CONTRAST_WALLS = ['image', 'stars', 'particles', 'flow'];
 
 // ----- живые обои на canvas: звёзды и частицы -----
 // Рисуем не чаще 30 раз в секунду и только пока новая вкладка на экране
@@ -1232,8 +1232,6 @@ function liveRunning() {
 function updateLive() {
   const on = liveRunning();
   document.body.classList.toggle('wall-always', !!S.settings.wallpaperAlways);
-  const video = $('#wallvideo');
-  if (live.kind === 'video' && video.src) { if (on) video.play().catch(() => {}); else video.pause(); }
   if ((live.kind === 'stars' || live.kind === 'particles') && on && !live.raf) {
     live.raf = requestAnimationFrame(drawLive);
   }
@@ -1322,13 +1320,8 @@ let wallKey = null;
 function renderWallpaper() {
   const s = S.settings;
   let kind = s.wallpaper || 'aurora';
-  if ((kind === 'image' && !s.hasImage) || (kind === 'video' && !s.hasVideo)) kind = 'aurora';
-  // готовые живые обои играют так же, как своё видео
-  const liveId = kind.startsWith('live:') ? kind.slice(5) : null;
-  if (liveId && !(s.liveWalls || []).some((w) => w.id === liveId)) kind = 'aurora';
-  const videoUrl = liveId ? `http://rb.localhost/live/${encodeURIComponent(liveId)}` : s.videoUrl;
-  if (liveId && kind !== 'aurora') kind = 'video';
-  const key = kind + '|' + s.wallpaperUrl + '|' + videoUrl + '|' + s.wallpaperDim;
+  if (kind === 'image' && !s.hasImage) kind = 'aurora';
+  const key = kind + '|' + s.wallpaperUrl + '|' + s.wallpaperDim;
   if (key === wallKey) return updateLive();
   wallKey = key;
   document.body.dataset.wall = kind;
@@ -1337,15 +1330,8 @@ function renderWallpaper() {
   live.items = [];
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const wall = $('#wall');
-  const video = $('#wallvideo');
   wall.style.setProperty('--dim', (s.wallpaperDim ?? 35) / 100);
-  if (kind !== 'video' && video.src) { video.pause(); video.removeAttribute('src'); video.load(); }
-  if (kind === 'video') {
-    wall.style.backgroundImage = '';
-    video.oncanplay = () => wall.classList.add('show');
-    wall.classList.remove('show');
-    video.src = videoUrl;
-  } else if (kind === 'image') {
+  if (kind === 'image') {
     // показываем фото, только когда оно загрузилось, — без мигания пустого фона
     const img = new Image();
     img.onload = () => {
@@ -2097,26 +2083,19 @@ function wallpaperSetting() {
   const tiles = WALLS.map(([id, name, liveWall]) =>
     h('button', { class: `walltile w-${id}`, title: name, onclick: () => set('wallpaper', id) },
       liveWall && h('em', {}, 'живые'), h('span', {}, name)));
-  const video = h('button', { class: 'walltile w-video', title: 'Своё видео (mp4, webm)', onclick: () => send('pick_wallpaper_video') },
-    h('em', {}, 'видео'), h('span', {}, 'Своё видео'));
   const always = setting('Живые обои двигаются всё время', 'Иначе замирают через 6 секунд без движения мыши — так меньше расход',
     toggle(() => S.settings.wallpaperAlways, (value) => set('wallpaper_always', value)));
-  const videoRow = setting('Своё видео', 'Звук выключен, видео повторяется по кругу',
-    h('button', { class: 'text-btn outline', onclick: () => send('pick_wallpaper_video') }, 'Заменить'),
-    h('button', { class: 'text-btn outline', onclick: () => send('remove_wallpaper_video') }, 'Убрать видео'));
   const photo = h('button', { class: 'walltile w-photo', title: 'Своё фото', onclick: () => send('pick_wallpaper') },
     h('i'), h('span', {}, 'Своё фото'));
   const dim = h('input', { type: 'range', min: 0, max: 85, step: 5, class: 'range' });
   dim.addEventListener('input', () => set('wallpaper_dim', Number(dim.value)));
-  const dimRow = setting('Затемнение фото и видео', 'Чтобы часы и поиск хорошо читались',
+  const dimRow = setting('Затемнение фото', 'Чтобы часы и поиск хорошо читались',
     dim, h('button', { class: 'text-btn outline photo-remove', onclick: () => send('remove_wallpaper') }, 'Убрать фото'));
   settingsUpdaters.push(() => {
     const s = S.settings;
     const current = s.wallpaper === 'image' && s.hasImage ? 'image' : s.wallpaper;
     tiles.forEach((tile, i) => tile.classList.toggle('on', WALLS[i][0] === current));
-    video.classList.toggle('on', s.wallpaper === 'video' && s.hasVideo);
-    dimRow.style.display = s.hasImage || s.wallpaper === 'video' || s.wallpaper.startsWith('live:') ? '' : 'none';
-    videoRow.style.display = s.hasVideo ? '' : 'none';
+    dimRow.style.display = s.hasImage ? '' : 'none';
     photo.classList.toggle('on', current === 'image');
     photo.querySelector('i').style.backgroundImage = s.hasImage ? `url("${s.wallpaperUrl}")` : '';
     photo.querySelector('span').textContent = s.hasImage ? 'Своё фото' : 'Загрузить фото';
@@ -2125,41 +2104,9 @@ function wallpaperSetting() {
   });
   return h('div', {},
     h('div', { class: 'set wallset' },
-      h('div', { class: 'label' }, 'Обои новой вкладки', h('small', {}, 'Готовый узор, живые обои, своё фото, GIF или видео')),
-      h('div', { class: 'walls' }, ...tiles, photo, video)),
-    dimRow, videoRow, always);
-}
-
-/** Галерея готовых живых обоев: видео с Wikimedia Commons со свободной лицензией. */
-function wallGalleryCard() {
-  const walls = S.settings.liveWalls || [];
-  if (!walls.length) return null;
-  const tiles = walls.map((w) => {
-    const url = `http://rb.localhost/live/${encodeURIComponent(w.id)}`;
-    // кадр из середины ролика вместо картинки; на наведении ролик оживает
-    const preview = h('video', { muted: true, loop: true, playsinline: true, preload: 'metadata', src: url + '#t=2' });
-    preview.muted = true;
-    const tile = h('button', { class: 'walltile livetile', title: w.name, onclick: () => set('wallpaper', 'live:' + w.id) },
-      preview, h('em', {}, 'видео'), h('span', {}, w.name));
-    tile.addEventListener('mouseenter', () => preview.play().catch(() => {}));
-    tile.addEventListener('mouseleave', () => preview.pause());
-    settingsUpdaters.push(() => tile.classList.toggle('on', S.settings.wallpaper === 'live:' + w.id));
-    return tile;
-  });
-  const credit = h('small', {});
-  const creditRow = h('div', { class: 'wallcredit' }, credit);
-  settingsUpdaters.push(() => {
-    const w = walls.find((x) => S.settings.wallpaper === 'live:' + x.id);
-    creditRow.style.display = w ? '' : 'none';
-    if (!w) return;
-    credit.replaceChildren(`«${w.name}» — ${w.author || 'автор не указан'}, ${w.license}, Wikimedia Commons · `,
-      h('a', { href: '#', onclick: (e) => { e.preventDefault(); send('open', { url: w.source, newTab: true }); closeHub(); } }, 'источник'));
-  });
-  return h('div', { class: 'card' }, h('h2', {}, 'Живые обои из интернета'),
-    h('div', { class: 'set wallset' },
-      h('div', { class: 'label' }, 'Видеообои', h('small', {}, 'Космос, природа и погода: съёмки NASA и фотографов со свободной лицензией. Звук выключен, на паузе, когда вкладку не видно')),
-      h('div', { class: 'walls' }, ...tiles)),
-    creditRow);
+      h('div', { class: 'label' }, 'Обои новой вкладки', h('small', {}, 'Готовый узор, живые узоры, своё фото или GIF')),
+      h('div', { class: 'walls' }, ...tiles, photo)),
+    dimRow, always);
 }
 
 /** Кнопка настроек uBlock Origin Lite: его собственная страница во вкладке. */
@@ -2308,7 +2255,6 @@ const SETTINGS_CATS = [
   ]],
   ['walls', 'Обои', () => [
     h('div', { class: 'card' }, h('h2', {}, 'Узоры и свои обои'), wallpaperSetting()),
-    typeof wallGalleryCard === 'function' && wallGalleryCard(),
   ]],
   ['layout', 'Панели и вкладки', () => [
     presetsCard(),

@@ -42,23 +42,12 @@ RestartApplications=yes
 [Languages]
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
-[Types]
-Name: "full"; Description: "Полная установка"
-Name: "compact"; Description: "Без видеообоев"
-Name: "custom"; Description: "Выборочная"; Flags: iscustom
-
-[Components]
-Name: "browser"; Description: "Rust Browser"; Types: full compact custom; Flags: fixed
-Name: "walls"; Description: "Живые видеообои для новой вкладки (около 120 МБ)"; Types: full
-
 [Tasks]
 Name: "startmenu"; Description: "Ярлык в меню «Пуск»"
 Name: "desktopicon"; Description: "Ярлык на рабочем столе"
 
 [Files]
-Source: "{#Root}\target\release\rust-browser.exe"; DestDir: "{app}"; DestName: "{#AppExe}"; Components: browser; Flags: ignoreversion
-Source: "{#Root}\assets\walls\*.webm"; DestDir: "{app}\wallpapers"; Components: walls; Flags: ignoreversion
-Source: "{#Root}\assets\walls\credits.json"; DestDir: "{app}\wallpapers"; Components: walls; Flags: ignoreversion
+Source: "{#Root}\target\release\rust-browser.exe"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: startmenu
@@ -72,8 +61,9 @@ Filename: "{app}\{#AppExe}"; Description: "Запустить Rust Browser"; Fla
 Filename: "{app}\{#AppExe}"; Parameters: "--unregister"; Flags: runhidden waituntilterminated; RunOnceId: "Unregister"
 
 [UninstallDelete]
-; остатки обновлений (старые exe, переименованные при замене)
+; остатки обновлений (старые exe, переименованные при замене) и видеообоев прошлых версий
 Type: files; Name: "{app}\*.old"
+Type: filesandordirs; Name: "{app}\wallpapers"
 
 [Code]
 const
