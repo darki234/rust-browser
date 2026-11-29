@@ -222,7 +222,7 @@ const el = {
   favbar: $('#favbar'), findq: $('#findq'), findcount: $('#findcount'),
   sheet: $('#sheet'), suggestions: $('#suggestions'),
   clock: $('#clock'), date: $('#date'), startq: $('#startq'), tiles: $('#tiles'), stat: $('#stat'),
-  layer: $('#layer'), backdrop: $('#backdrop'), backdropSoft: $('#backdropsoft'),
+  layer: $('#layer'), backdrop: $('#backdrop'),
   hub: $('#hub'), hubh1: $('#hubh1'), hubq: $('#hubq'), hubaction: $('#hubaction'),
   hublist: $('#hublist'), hubind: $('#hubind'), menu: $('#menu'), catcher: $('#menucatcher'),
 };
@@ -1208,12 +1208,11 @@ $('#searchbox').addEventListener('click', (event) => {
 // ----- обои -----
 
 const WALLS = [
-  ['aurora', 'Аврора'], ['sunset', 'Закат'], ['ocean', 'Океан'],
-  ['forest', 'Лес'], ['night', 'Ночь'], ['mono', 'Без узора'],
-  ['waves', 'Волны', true], ['stars', 'Звёзды', true], ['particles', 'Частицы', true], ['flow', 'Переливы', true],
+  ['mono', 'Без узора'],
+  ['waves', 'Волны', true], ['stars', 'Звёзды', true], ['particles', 'Частицы', true],
 ];
 // фон, на котором белый текст читается лучше тёмного
-const CONTRAST_WALLS = ['image', 'stars', 'particles', 'flow'];
+const CONTRAST_WALLS = ['image', 'stars', 'particles'];
 
 // ----- живые обои на canvas: звёзды и частицы -----
 // Рисуем не чаще 30 раз в секунду и только пока новая вкладка на экране
@@ -1319,8 +1318,8 @@ let wallKey = null;
 
 function renderWallpaper() {
   const s = S.settings;
-  let kind = s.wallpaper || 'aurora';
-  if (kind === 'image' && !s.hasImage) kind = 'aurora';
+  let kind = s.wallpaper || 'mono';
+  if (kind === 'image' ? !s.hasImage : !WALLS.some(([id]) => id === kind)) kind = 'mono';
   const key = kind + '|' + s.wallpaperUrl + '|' + s.wallpaperDim;
   if (key === wallKey) return updateLive();
   wallKey = key;
@@ -1510,11 +1509,9 @@ function requestLayer(kind) {
 // снимок раскодирован — слой можно показывать без пустой вспышки
 let backdropReady = Promise.resolve();
 function setBackdrop(url) {
-  for (const img of [el.backdrop, el.backdropSoft]) {
-    img.classList.toggle('show', !!url);
-    if (url) img.src = url;
-    else img.removeAttribute('src');
-  }
+  el.backdrop.classList.toggle('show', !!url);
+  if (url) el.backdrop.src = url;
+  else el.backdrop.removeAttribute('src');
   backdropReady = url
     ? Promise.race([el.backdrop.decode().catch(() => {}), new Promise((r) => setTimeout(r, 150))])
     : Promise.resolve();
@@ -1808,9 +1805,6 @@ const SECTIONS = {
 
 let hubSection = null;
 let tasksData = null;
-let tasksWatch = false;
-// диспетчер открыт — браузер сам присылает список, когда в нём что-то поменялось
-function watchTasks(on) { if (on !== tasksWatch) { tasksWatch = on; send('tasks_watch', { on }); } }
 let historyItems = [];
 let hubKey = null;
 
@@ -1838,13 +1832,13 @@ async function openHub(section) {
   }
 
   hubKey = null;
-  watchTasks(section === 'tasks');
+  el.hub.dataset.sec = section;
   if (section === 'history') {
     historyItems = [];
     el.hublist.replaceChildren();
     send('history', { q: '' });
   } else if (section === 'tasks') {
-    // память меняется — обновляем список, пока диспетчер открыт
+    // список снимается один раз — при открытии диспетчера
     tasksData = null;
     el.hublist.replaceChildren();
     send('tasks');
@@ -1862,7 +1856,6 @@ async function openHub(section) {
 
 function closeHub(instant = false) {
   if (!hubSection) return;
-  watchTasks(false);
   hubSection = null;
   el.hubbtn.classList.remove('on');
   if (instant) {
@@ -1987,6 +1980,8 @@ function downloadRows() {
         d.state === 'done' ? [
           actionButton('open', 'Открыть файл', () => send('download_open', { id: d.id })),
           actionButton('folder', 'Показать в папке', () => send('download_reveal', { id: d.id })),
+          actionButton('trash', 'Удалить файл (в корзину)', () => send('download_delete', { id: d.id })),
+          actionButton('x', 'Убрать из списка', () => send('download_forget', { id: d.id })),
         ]
         : d.state === 'progress' ? [
           actionButton('pause', 'Пауза', control(d, 'pause')),
@@ -2207,7 +2202,7 @@ function defaultBrowserSetting() {
 
 // Параметры разбиты по разделам: полоса разделов сверху, ниже — карточки выбранного.
 // Поиск в шапке ищет по всем разделам сразу.
-let settingsCat = 'look';
+let settingsCat = 'general';
 
 function darkSitesRow() {
   const chips = h('div', { class: 'pw-never' });
@@ -2221,7 +2216,7 @@ function darkSitesRow() {
 }
 
 function glassSetting() {
-  const range = h('input', { type: 'range', min: 0, max: 70, step: 5, class: 'range' });
+  const range = h('input', { type: 'range', min: 0, max: 100, step: 5, class: 'range' });
   const value = h('span', { class: 'rangeval' });
   range.addEventListener('input', () => { value.textContent = range.value + ' %'; set('glass', Number(range.value)); });
   settingsUpdaters.push(() => {
@@ -2233,7 +2228,22 @@ function glassSetting() {
 }
 
 const SETTINGS_CATS = [
-  ['account', 'Синхронизация', () => accountCards()],
+  ['general', 'Основные', () => [
+    h('div', { class: 'card' }, h('h2', {}, 'Запуск'),
+      defaultBrowserSetting(),
+      setting('При запуске', BOOT.inprivate ? 'В окне InPrivate вкладки не сохраняются' : 'Что открывать при старте браузера',
+        segmented([[true, 'Вкладки прошлого сеанса'], [false, 'Новую вкладку']],
+          () => S.settings.restoreSession, (value) => set('restore_session', value)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Поиск'),
+      setting('Поисковая система', 'Для адресной строки и строки поиска на новой вкладке',
+        segmented(S.engines.map((e) => [e.id, e.name]), () => S.search, (value) => set('search', value)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Загрузки'),
+      setting('Папка для загрузок', () => S.settings.downloadDir || `${S.settings.defaultDownloadDir} (по умолчанию)`,
+        h('button', { class: 'text-btn outline', onclick: () => send('open_download_dir') }, 'Открыть'),
+        h('button', { class: 'text-btn outline', onclick: () => send('reset_download_dir') }, 'По умолчанию'),
+        h('button', { class: 'text-btn primary', onclick: () => send('pick_download_dir') }, 'Изменить'))),
+    installCard(),
+  ]],
   ['look', 'Оформление', () => [
     h('div', { class: 'card' }, h('h2', {}, 'Тема и цвет'),
       setting('Тема', 'Как в Windows, светлая, тёмная или AMOLED — чистый чёрный, бережёт заряд на OLED-экранах',
@@ -2247,14 +2257,12 @@ const SETTINGS_CATS = [
       setting('Тёмная тема для всех сайтов', 'Светлые сайты становятся тёмными, картинки и видео не меняются. Для одного сайта — меню «⋯» → «Тёмная тема для этого сайта»',
         toggle(() => S.settings.darkAll, (value) => set('dark_all', value))),
       darkSitesRow()),
+    h('div', { class: 'card' }, h('h2', {}, 'Узоры и свои обои'), wallpaperSetting()),
     h('div', { class: 'card' }, h('h2', {}, 'Движение'),
       setting('Анимации', 'Как быстро и с каким характером всё появляется',
         segmented([['smooth', 'Плавные'], ['fast', 'Быстрые'], ['bouncy', 'Пружинистые'], ['off', 'Без анимаций']],
           () => S.settings.motion, (value) => set('motion', value))),
       typeof splashSetting === 'function' && splashSetting()),
-  ]],
-  ['walls', 'Обои', () => [
-    h('div', { class: 'card' }, h('h2', {}, 'Узоры и свои обои'), wallpaperSetting()),
   ]],
   ['layout', 'Панели и вкладки', () => [
     presetsCard(),
@@ -2280,12 +2288,7 @@ const SETTINGS_CATS = [
         segmented([['clock', 'Часы и поиск'], ['greeting', 'Приветствие'], ['tiles', 'Плитки'], ['minimal', 'Минимализм']],
           () => S.settings.newtabLayout, (value) => set('newtab_layout', value)))),
   ]],
-  ['search', 'Поиск', () => [
-    h('div', { class: 'card' }, h('h2', {}, 'Поиск'),
-      setting('Поисковая система', 'Для адресной строки и строки поиска на новой вкладке',
-        segmented(S.engines.map((e) => [e.id, e.name]), () => S.search, (value) => set('search', value)))),
-  ]],
-  ['privacy', 'Пароли и безопасность', () => [
+  ['privacy', 'Конфиденциальность', () => [
     passwordsCard(),
     autofillCard(),
     h('div', { class: 'card' }, h('h2', {}, 'Конфиденциальность'),
@@ -2299,6 +2302,7 @@ const SETTINGS_CATS = [
         confirmButton('Очистить', 'Точно очистить?', () => { send('history_clear'); toast('Журнал очищен'); })),
       setting('Данные сайтов', 'Файлы cookie и кэш — вы выйдете из аккаунтов',
         confirmButton('Удалить', 'Точно удалить?', () => send('clear_data')))),
+    proxyCard(),
   ]],
   ['perf', 'Производительность', () => [
     h('div', { class: 'card' }, h('h2', {}, 'Производительность'),
@@ -2323,24 +2327,8 @@ const SETTINGS_CATS = [
           return b;
         })())),
   ]],
-  ['downloads', 'Загрузки', () => [
-    h('div', { class: 'card' }, h('h2', {}, 'Загрузки'),
-      setting('Папка для загрузок', () => S.settings.downloadDir || `${S.settings.defaultDownloadDir} (по умолчанию)`,
-        h('button', { class: 'text-btn outline', onclick: () => send('open_download_dir') }, 'Открыть'),
-        h('button', { class: 'text-btn outline', onclick: () => send('reset_download_dir') }, 'По умолчанию'),
-        h('button', { class: 'text-btn primary', onclick: () => send('pick_download_dir') }, 'Изменить'))),
-  ]],
   ['ext', 'Расширения', () => extensionsCards()],
-  ['network', 'Сеть', () => [proxyCard()]],
-  ['startup', 'Запуск', () => [
-    h('div', { class: 'card' }, h('h2', {}, 'Запуск'),
-      defaultBrowserSetting(),
-      setting('При запуске', BOOT.inprivate ? 'В окне InPrivate вкладки не сохраняются' : 'Что открывать при старте браузера',
-        segmented([[true, 'Вкладки прошлого сеанса'], [false, 'Новую вкладку']],
-          () => S.settings.restoreSession, (value) => set('restore_session', value)))),
-    importCard(),
-    installCard(),
-  ]],
+  ['account', 'Синхронизация', () => [...accountCards(), importCard()]],
   ['keys', 'Клавиши', () => keysCards()],
 ];
 

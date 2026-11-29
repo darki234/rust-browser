@@ -53,7 +53,6 @@ const DEFAULT_CHROME: f64 = 86.0;
 const PUSH_INTERVAL: Duration = Duration::from_millis(40);
 /// Как часто проверять, не пора ли усыпить фоновые вкладки.
 const SLEEP_CHECK: Duration = Duration::from_secs(30);
-const TASKS_EVERY: Duration = Duration::from_secs(2);
 
 /// Поисковые системы: идентификатор, название, адрес запроса. Первая — по умолчанию.
 const ENGINES: [(&str, &str, &str); 4] = [
@@ -270,6 +269,8 @@ struct Tab {
     video: bool,
     /// Сколько раз подряд адрес уже перезапрашивали после обрыва и когда в последний раз.
     retries: (String, u8, Option<Instant>),
+    /// Когда страница вкладки в прошлый раз перестала отвечать.
+    hung_at: Option<Instant>,
     /// Язык страницы — чтобы предложить перевод.
     lang: String,
     /// Страница переведена на месте (кнопка покажет «оригинал»). Ставит только браузер
@@ -315,6 +316,7 @@ impl Tab {
             pw_form: false,
             video: false,
             retries: (String::new(), 0, None),
+            hung_at: None,
             lang: String::new(),
             translated: false,
             tr_inflight: 0,
@@ -409,6 +411,9 @@ struct App {
     ext_browsers: Vec<(String, usize)>,
     /// Расширения, которые ставит синхронизация: об ошибках не сообщаем.
     ext_quiet: std::collections::HashSet<String>,
+    /// Удалённые пользователем расширения: id → когда удалено. Без этого синхронизация
+    /// возвращала удалённое (в другой копии списка оно ещё было) и скачивала его заново.
+    ext_removed: std::collections::BTreeMap<String, u64>,
     /// Предзагрузка с плитки: (вкладка, адрес, скрытый webview, который уже грузит сайт).
     prewarm: Option<(u32, String, WebView)>,
     /// Группы вкладок.
@@ -502,16 +507,12 @@ struct App {
     session_dirty: bool,
     last_save: Instant,
     last_sleep_check: Instant,
-    /// Диспетчер задач открыт: раз в 2 секунды обновляем список, а интерфейсу
-    /// отправляем, только если что-то поменялось.
-    tasks_watch: bool,
     /// Страница боковой панели заморожена, пока панель закрыта.
     panel_sleeping: bool,
     /// Окно свёрнуто: видимые вкладки и интерфейс в режиме низкой памяти.
     minimized: bool,
     /// «Только сайт»: панели спрятаны до наведения на верх окна (на время сеанса).
     site_only: bool,
-    last_tasks: Instant,
     tasks_sent: std::cell::RefCell<String>,
     quit: bool,
 }
@@ -641,6 +642,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shot_versions: HashMap::new(),
         ext_browsers: Vec::new(),
         ext_quiet: Default::default(),
+        ext_removed: Default::default(),
         prewarm: None,
         update_ready: false,
         last_update_check: instant_ago(Duration::from_secs(3600 - 20)),
@@ -696,11 +698,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         session_dirty: false,
         last_save: Instant::now(),
         last_sleep_check: Instant::now(),
-        tasks_watch: false,
         panel_sleeping: false,
         minimized: false,
         site_only: false,
-        last_tasks: Instant::now(),
         tasks_sent: Default::default(),
         quit: false,
     };
@@ -726,6 +726,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.new_tab(Some(url));
     }
     app.extensions = app.store.read_named("extensions.json");
+    app.ext_removed = app.store.read_named("extensions_removed.json");
     let stored_autofill: autofill::Stored = app.store.read_named("autofill.json");
     // не расшифровалось (другая учётная запись Windows, повреждение) — файл не трогаем,
     // иначе первое же сохранение стёрло бы адреса и карты
@@ -789,12 +790,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if app.dirty {
             // отложенное обновление интерфейса — проснуться, когда оно разрешено
             *control_flow = ControlFlow::WaitUntil(app.last_push + PUSH_INTERVAL);
-        }
-        if app.tasks_watch {
-            let next = app.last_tasks + TASKS_EVERY;
-            if let ControlFlow::WaitUntil(at) = *control_flow {
-                *control_flow = ControlFlow::WaitUntil(at.min(next));
-            }
         }
         if app.overlay_pending {
             // проснуться вовремя, чтобы открыть меню и без снимка
@@ -2112,7 +2107,25 @@ impl App {
                 }
             }
             UserEvent::LoadFailed(id, kind) => {
-                if self.last_download.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+                if self.last_download.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+                    return;
+                }
+                // Страница перестала отвечать: в зависший процесс страницу ошибки не загрузить —
+                // вкладка застывала, и браузер приходилось закрывать. Пересоздаём её с нуля;
+                // зависла снова за минуту — выгружаем и говорим об этом.
+                if kind == "hang" {
+                    let Some(tab) = self.tab_mut(id) else { return };
+                    let url = tab.url.clone();
+                    let again = tab.hung_at.is_some_and(|t| t.elapsed() < Duration::from_secs(60));
+                    tab.hung_at = Some(Instant::now());
+                    unload(tab);
+                    self.dirty = true;
+                    if again || self.active != id || !url.starts_with("http") {
+                        let _ = self.ui.evaluate_script("ui.toast('Страница не отвечала — вкладка выгружена. Откройте её, чтобы загрузить заново')");
+                    } else {
+                        let _ = self.ui.evaluate_script("ui.toast('Страница не отвечала — загружаю её заново')");
+                        self.navigate(id, &url);
+                    }
                     return;
                 }
                 let dark = self.dark();
@@ -2143,6 +2156,11 @@ impl App {
                 self.dirty = true;
             }
             UserEvent::RetryLoad(id, url) => {
+                // переход по ссылке на файл Windows иногда сначала называет «обрывом связи»,
+                // а потом начинает загрузку — повтор запустил бы её ещё раз
+                if self.last_download.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+                    return;
+                }
                 // за это время могли уйти на другой адрес — тогда повтор не нужен
                 if let Some(webview) = self.tab(id).filter(|t| t.url == url).and_then(|t| t.webview.as_ref()) {
                     let _ = webview.load_url(&url);
@@ -2380,7 +2398,20 @@ impl App {
         }
     }
 
-    fn reload(&self) {
+    fn reload(&mut self) {
+        // на странице ошибки обновление — это попытка открыть сам сайт снова,
+        // а не перезагрузка страницы ошибки
+        if let Some(tab) = self.active_tab().filter(|t| t.failed && t.url.starts_with("http")) {
+            let (id, url) = (tab.id, tab.url.clone());
+            if let Some(tab) = self.tab_mut(id) {
+                tab.failed = false;
+                tab.retries = (String::new(), 0, None);
+            }
+            if let Some(webview) = self.tab(id).and_then(|t| t.webview.as_ref()) {
+                let _ = webview.load_url(&url);
+            }
+            return;
+        }
         if let Some(webview) = self.active_webview() {
             let _ = webview.reload();
         }
@@ -2440,6 +2471,13 @@ impl App {
     fn handle_download(&mut self, event: DownloadEvent) {
         match event {
             DownloadEvent::Started { id, url, path } => {
+                // тот же файл уже начал качаться только что (двойной щелчок, повтор сайта) — второй не нужен
+                let duplicate = self.last_download.is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+                    && self.downloads.iter().any(|d| d.url == url && d.state == "progress");
+                if duplicate {
+                    platform::control_download(id, "cancel");
+                    return;
+                }
                 self.last_download = Some(Instant::now());
                 let name = Path::new(&path)
                     .file_name()
@@ -2558,12 +2596,6 @@ impl App {
                     settings.theme = theme.to_string();
                     AMOLED.store(theme == "amoled", Ordering::Relaxed);
                     THEME_BACKDROP.store(theme_backdrop(theme), Ordering::Relaxed);
-                    // плоские темы — и стартовая без цветных разводов
-                    if matches!(theme, "lumi" | "ember" | "moss" | "steel" | "ryoku")
-                        && matches!(settings.wallpaper.as_str(), "aurora" | "sunset" | "ocean" | "forest" | "night" | "flow")
-                    {
-                        settings.wallpaper = "mono".into();
-                    }
                     self.store.save_settings();
                     self.apply_theme();
                 }
@@ -2699,7 +2731,7 @@ impl App {
             }
             "glass" => {
                 if let Some(glass) = value.as_u64() {
-                    settings.glass = glass.min(70) as u32;
+                    settings.glass = glass.min(100) as u32;
                 }
             }
             "wallpaper_dim" => {
@@ -3501,6 +3533,19 @@ impl App {
                     self.dirty = true;
                 }
             }
+            "download_delete" => {
+                // удалить сам файл (в корзину) и убрать из списка
+                let id = number("id");
+                if let Some(download) = self.downloads.iter().find(|d| d.id == id) {
+                    if !platform::recycle(&download.path) && std::path::Path::new(&download.path).exists() {
+                        let _ = self.ui.evaluate_script("ui.toast('Файл не удалился — возможно, он открыт в другой программе')");
+                        return;
+                    }
+                }
+                self.downloads.retain(|d| d.id != id);
+                self.save_downloads();
+                self.dirty = true;
+            }
             "download_forget" => {
                 self.downloads.retain(|d| d.id != number("id"));
                 self.save_downloads();
@@ -3512,10 +3557,6 @@ impl App {
                 self.refresh_processes(true);
             }
             "site_only" => self.toggle_site_only(),
-            "tasks_watch" => {
-                self.tasks_watch = message["on"].as_bool().unwrap_or(false);
-                self.last_tasks = Instant::now();
-            }
             "unload_tab" => {
                 self.unload_tab(id);
                 self.refresh_processes(true);
@@ -3559,7 +3600,7 @@ impl App {
                     let _ = std::fs::remove_file(file);
                 }
                 if self.store.settings.wallpaper == "image" {
-                    self.store.settings.wallpaper = "aurora".into();
+                    self.store.settings.wallpaper = "mono".into();
                 }
                 self.store.save_settings();
                 self.dirty = true;
@@ -3584,6 +3625,10 @@ impl App {
 
     /// Просит у WebView2 список процессов; ответ придёт событием Processes.
     fn refresh_processes(&self, report: bool) {
+        // без режима эффективности список процессов нужен только открытому диспетчеру
+        if !report && !self.store.settings.efficiency_mode {
+            return;
+        }
         let proxy = self.proxy.clone();
         efficiency::processes(&self.ui, move |list| {
             let _ = proxy.send_event(UserEvent::Processes(list, report));
@@ -3733,10 +3778,6 @@ impl App {
     /// Вызывается после каждой пачки событий: передаёт накопленные изменения,
     /// сохраняет данные и усыпляет давно скрытые вкладки.
     fn flush(&mut self) {
-        if self.tasks_watch && self.last_tasks.elapsed() >= TASKS_EVERY && !self.window.is_minimized() {
-            self.last_tasks = Instant::now();
-            self.refresh_processes(true);
-        }
         if self.dirty && self.last_push.elapsed() >= PUSH_INTERVAL {
             self.push_state();
         }
@@ -4691,6 +4732,11 @@ impl App {
         match result {
             Ok(id) => {
                 info.id = id;
+                // поставили (снова) — отметка об удалении больше не действует
+                if self.ext_removed.remove(&info.id).is_some() {
+                    self.store.write_named("extensions_removed.json", &self.ext_removed);
+                }
+                info.added = unix_now();
                 self.extensions.retain(|e| e.id != info.id);
                 let name = info.name.clone();
                 self.extensions.push(info);
@@ -4731,6 +4777,14 @@ impl App {
         if self.ubol_id.as_deref() == Some(id) {
             return; // встроенный блокировщик выключается переключателем рекламы
         }
+        // запомнить удаление: синхронизация не вернёт его и удалит на других устройствах
+        self.ext_removed.insert(id.to_string(), unix_now());
+        self.store.write_named("extensions_removed.json", &self.ext_removed);
+        self.remove_extension_quietly(id);
+    }
+
+    /// Удалить из профиля и с диска (без отметки — её ставит вызывающий).
+    fn remove_extension_quietly(&mut self, id: &str) {
         self.close_ext_popup();
         let folder = self.extensions.iter().find(|e| e.id == id).map(|e| e.folder.clone());
         let proxy = self.proxy.clone();
@@ -5521,11 +5575,12 @@ impl App {
             .collect();
         logins.sort_by_key(|l| l.to_string());
         sections.insert("passwords".into(), json!({ "logins": logins, "never": self.vault.never }));
-        let extensions: Vec<Value> = self
+        let mut extensions: Vec<Value> = self
             .extensions
             .iter()
-            .map(|e| json!({ "id": e.id, "name": e.name, "source": e.source }))
+            .map(|e| json!({ "id": e.id, "name": e.name, "source": e.source, "added": e.added }))
             .collect();
+        extensions.extend(self.ext_removed.iter().map(|(id, time)| json!({ "id": id, "removed": time })));
         sections.insert("extensions".into(), json!(extensions));
         sections.insert("zoom".into(), json!(self.store.site_zoom));
         let notes: String = self.store.read_named("notes.json");
@@ -5596,15 +5651,23 @@ impl App {
                 self.store.write_named("passwords.json", &self.vault);
             }
             "extensions" => {
-                // недостающие ставим из Chrome Web Store; расширения только из магазина Edge там не найдутся
-                let wanted: Vec<(String, String)> = value
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|e| Some((e["id"].as_str()?.to_string(), e["name"].as_str().unwrap_or("").to_string())))
-                    .collect();
-                let missing: Vec<String> = wanted
-                    .into_iter()
+                let entries: Vec<Value> = value.as_array().cloned().unwrap_or_default();
+                // удалено на другом устройстве позже, чем поставлено здесь, — удаляем и тут
+                for entry in entries.iter().filter(|e| e["removed"].as_u64().is_some()) {
+                    let (Some(id), Some(time)) = (entry["id"].as_str(), entry["removed"].as_u64()) else { continue };
+                    let known = self.ext_removed.get(id).copied().unwrap_or(0);
+                    self.ext_removed.insert(id.to_string(), known.max(time));
+                    if self.extensions.iter().any(|e| e.id == id && e.added <= time) {
+                        self.remove_extension_quietly(id);
+                    }
+                }
+                self.store.write_named("extensions_removed.json", &self.ext_removed);
+                // недостающие ставим из Chrome Web Store, кроме удалённых позже их установки
+                let missing: Vec<String> = entries
+                    .iter()
+                    .filter(|e| e["removed"].is_null())
+                    .filter_map(|e| Some((e["id"].as_str()?.to_string(), e["added"].as_u64().unwrap_or(0))))
+                    .filter(|(id, added)| self.ext_removed.get(id).is_none_or(|removed| added > removed))
                     .map(|(id, _)| id)
                     .filter(|id| webstore::valid_id(id) && !self.extensions.iter().any(|e| &e.id == id) && !self.ext_busy.contains(id))
                     .collect();
@@ -5662,7 +5725,7 @@ impl App {
                 "logins": sync::union_by(&remote["logins"], &local["logins"], |l| format!("{}|{}", l["origin"], l["username"])),
                 "never": sync::union_by(&remote["never"], &local["never"], |o| o.to_string()),
             }),
-            "extensions" => sync::union_by(remote, local, |e| e["id"].to_string()),
+            "extensions" => merge_extensions(remote, local),
             "sent_tabs" => json!(fresh_sent_tabs(sync::union_by(remote, local, |t| t["id"].to_string()).as_array().unwrap_or(&Vec::new()))),
             "autofill" => json!({
                 "addresses": sync::union_by(&remote["addresses"], &local["addresses"], |a| a.to_string()),
@@ -6100,6 +6163,27 @@ impl App {
     }
 }
 
+/// Слияние списков расширений двух устройств: по каждому id побеждает самое свежее —
+/// установка (added) или удаление (removed). Простое объединение возвращало удалённое.
+fn merge_extensions(remote: &Value, local: &Value) -> Value {
+    let time = |e: &Value| e["removed"].as_u64().or_else(|| e["added"].as_u64()).unwrap_or(0);
+    let mut by_id: Vec<Value> = Vec::new();
+    for entry in remote.as_array().into_iter().flatten().chain(local.as_array().into_iter().flatten()) {
+        let Some(id) = entry["id"].as_str() else { continue };
+        match by_id.iter_mut().find(|e| e["id"].as_str() == Some(id)) {
+            Some(existing) => {
+                // при равном времени удаление сильнее
+                let newer = time(entry) > time(existing) || (time(entry) == time(existing) && entry["removed"].is_u64());
+                if newer {
+                    *existing = entry.clone();
+                }
+            }
+            None => by_id.push(entry.clone()),
+        }
+    }
+    Value::Array(by_id)
+}
+
 /// Выгружает вкладку: webview и процесс страницы уничтожаются, адрес остаётся;
 /// при открытии страница загрузится заново и вернётся к прежней прокрутке.
 fn unload(tab: &mut Tab) {
@@ -6262,9 +6346,9 @@ fn is_hex_color(text: &str) -> bool {
 }
 
 /// Готовые обои; "image" — своё фото.
-const WALLPAPERS: [&str; 11] = [
-    "aurora", "sunset", "ocean", "forest", "night", "mono", // спокойные
-    "waves", "stars", "particles", "flow", // живые
+const WALLPAPERS: [&str; 5] = [
+    "mono", // спокойные
+    "waves", "stars", "particles", // живые
     "image", // своё
 ];
 
@@ -6433,6 +6517,17 @@ mod tests {
         assert_eq!(rest_action(min(15), 15, false, false, true), Rest::Suspend);
         assert_eq!(rest_action(min(20), 15, true, false, true), Rest::Keep); // уже спит
         assert_eq!(rest_action(min(45), 15, true, false, true), Rest::Discard);
+    }
+
+    #[test]
+    fn removed_extensions_stay_removed_in_sync() {
+        let here = json!([{ "id": "a", "removed": 200 }]);
+        let there = json!([{ "id": "a", "name": "AdBlock", "added": 100 }, { "id": "b", "added": 50 }]);
+        let merged = merge_extensions(&there, &here);
+        assert_eq!(merged, json!([{ "id": "a", "removed": 200 }, { "id": "b", "added": 50 }]));
+        // поставили снова позже удаления — установка побеждает
+        let again = json!([{ "id": "a", "name": "AdBlock", "added": 300 }]);
+        assert_eq!(merge_extensions(&here, &again), json!([{ "id": "a", "name": "AdBlock", "added": 300 }]));
     }
 
     #[test]

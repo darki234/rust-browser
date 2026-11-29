@@ -155,9 +155,9 @@ await check('подсказки не перезапускают анимацию
 
 await check('обои меняются', async () => {
   const before = await tabsCount();
-  await ui.evaluate("send('set', { key: 'wallpaper', value: 'ocean' }); send('new_tab')");
-  await waitFor(() => ui.evaluate("document.body.dataset.wall === 'ocean'"));
-  await ui.evaluate("send('set', { key: 'wallpaper', value: 'aurora' }); send('close_tab', { id: S.active })");
+  await ui.evaluate("send('set', { key: 'wallpaper', value: 'waves' }); send('new_tab')");
+  await waitFor(() => ui.evaluate("document.body.dataset.wall === 'waves'"));
+  await ui.evaluate("send('set', { key: 'wallpaper', value: 'mono' }); send('close_tab', { id: S.active })");
   // закрытие асинхронное: ждём, иначе следующая проверка посчитает вкладки неверно
   await waitFor(async () => (await tabsCount()) === before);
 });
@@ -175,7 +175,7 @@ await check('живые обои рисуются', async () => {
   const before = await tabsCount();
   await ui.evaluate("send('set', { key: 'wallpaper', value: 'particles' }); send('new_tab')");
   await waitFor(() => ui.evaluate("live.kind === 'particles' && live.items.length > 0"));
-  await ui.evaluate("send('set', { key: 'wallpaper', value: 'aurora' }); send('close_tab', { id: S.active })");
+  await ui.evaluate("send('set', { key: 'wallpaper', value: 'mono' }); send('close_tab', { id: S.active })");
   await waitFor(async () => (await tabsCount()) === before);
 });
 
@@ -188,7 +188,7 @@ await check('боковая панель открывается и закрыв�
 
 await check('параметры по разделам и поиск по ним', async () => {
   await ui.evaluate("openHub('settings')");
-  await waitFor(() => ui.evaluate("document.querySelectorAll('.setcat').length >= 10"));
+  await waitFor(() => ui.evaluate("document.querySelectorAll('.setcat').length === 8"));
   await ui.evaluate("openSettingsCat('privacy')");
   await waitFor(() => ui.evaluate("[...document.querySelectorAll('.card h2')].some((h) => h.textContent === 'Пароли')"));
   await ui.evaluate("el.hubq.value = 'прозрачн'; el.hubq.dispatchEvent(new Event('input'))");
@@ -199,7 +199,7 @@ await check('параметры по разделам и поиск по ним'
 
 await check('поиск по параметрам находит сочетания клавиш', async () => {
   await ui.evaluate("openHub('settings')");
-  await waitFor(() => ui.evaluate("document.querySelectorAll('.setcat').length >= 10"));
+  await waitFor(() => ui.evaluate("document.querySelectorAll('.setcat').length === 8"));
   await ui.evaluate("el.hubq.value = 'ctrl+f'; el.hubq.dispatchEvent(new Event('input'))");
   // в редакторе клавиш остаётся только строка с этим сочетанием
   await waitFor(() => ui.evaluate("[...document.querySelectorAll('.keyrow kbd')].map((k) => k.textContent).join() === 'Ctrl+F'"));

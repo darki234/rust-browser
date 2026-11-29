@@ -399,7 +399,7 @@ body.inprivate #winctl { color: #f2efff; }
   transition: background .2s, border-color .2s, box-shadow .25s var(--ease);
 }
 #urlbox:hover { background: var(--press); }
-#urlbox:focus-within {
+#urlbox:has(#url:focus) {
   background: var(--surface);
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow-sm);
@@ -723,77 +723,18 @@ body.start #start { display: block; }
 
 /* Пятна — мягкие градиенты без filter: blur. Двигается только transform,
    поэтому анимацию целиком считает видеокарта. */
-.aurora { position: absolute; inset: -20%; opacity: .42; pointer-events: none; }
-:root[data-theme="light"] .aurora { opacity: .3; }
-.aurora i {
-  position: absolute;
-  width: 78vmax;
-  height: 78vmax;
-  border-radius: 50%;
-  background: radial-gradient(circle closest-side, var(--blob), transparent);
-  will-change: transform;
-  animation: drift 22s ease-in-out infinite alternate;
-}
-.aurora i:nth-child(1) { left: -8%; top: -14%; --blob: var(--accent); }
-.aurora i:nth-child(2) { right: -10%; top: 0; --blob: var(--accent-2); animation-duration: 27s; animation-delay: -8s; }
-.aurora i:nth-child(3) { left: 18%; bottom: -22%; --blob: var(--accent-3); animation-duration: 31s; animation-delay: -15s; }
-body.inprivate .aurora i:nth-child(3) { --blob: #5a3cc8; }
-/* Только сдвиг, без масштаба: слой не перерисовывается, а просто переезжает. */
-@keyframes drift {
-  0% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(10vw, -8vh, 0); }
-  100% { transform: translate3d(-8vw, 9vh, 0); }
-}
-/* Пока пользователь ничего не делает, фон замирает и не тратит ресурсы. */
-body.calm .aurora i { animation-play-state: paused; }
 
 /* ---------- обои ---------- */
 
-/* готовые варианты — те же плавающие пятна, но в других цветах */
-body[data-wall="sunset"] #start { background: #1c1220; }
-body[data-wall="sunset"] .aurora i:nth-child(1) { --blob: #ff7a45; }
-body[data-wall="sunset"] .aurora i:nth-child(2) { --blob: #ff3d7f; }
-body[data-wall="sunset"] .aurora i:nth-child(3) { --blob: #7b3fe4; }
-body[data-wall="ocean"] #start { background: #0d1a24; }
-body[data-wall="ocean"] .aurora i:nth-child(1) { --blob: #1e88e5; }
-body[data-wall="ocean"] .aurora i:nth-child(2) { --blob: #00c2c7; }
-body[data-wall="ocean"] .aurora i:nth-child(3) { --blob: #3949ab; }
-body[data-wall="forest"] #start { background: #0f1a14; }
-body[data-wall="forest"] .aurora i:nth-child(1) { --blob: #2e9d5b; }
-body[data-wall="forest"] .aurora i:nth-child(2) { --blob: #9ccc65; }
-body[data-wall="forest"] .aurora i:nth-child(3) { --blob: #00897b; }
-body[data-wall="night"] #start { background: #07080f; }
-body[data-wall="night"] .aurora { opacity: .3; }
-body[data-wall="night"] .aurora i:nth-child(1) { --blob: #3f51b5; }
-body[data-wall="night"] .aurora i:nth-child(2) { --blob: #6a1b9a; }
-body[data-wall="night"] .aurora i:nth-child(3) { --blob: #0d47a1; }
-:root[data-theme="light"] body[data-wall="sunset"] #start { background: #fff3ee; }
-:root[data-theme="light"] body[data-wall="ocean"] #start { background: #eef7fb; }
-:root[data-theme="light"] body[data-wall="forest"] #start { background: #f0f7f1; }
-body:is([data-wall="mono"], [data-wall="image"], [data-wall="waves"],
-  [data-wall="stars"], [data-wall="particles"], [data-wall="flow"]) .aurora { display: none; }
 
 /* ---------- живые обои ---------- */
 
 #wallcanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 body:not(:is([data-wall="stars"], [data-wall="particles"])) #wallcanvas { display: none; }
 
-body[data-wall="stars"] #start { background: radial-gradient(120% 90% at 50% 115%, #2a1d5c 0%, #0b0d1a 55%, #04050b 100%); }
-body[data-wall="particles"] #start { background: radial-gradient(90% 90% at 25% 15%, color-mix(in srgb, var(--accent) 22%, #0c0e18), #07080f 70%); }
+body[data-wall="stars"] #start { background: #05060b; }
+body[data-wall="particles"] #start { background: #0a0b10; }
 
-/* «Переливы»: мягко вращающийся цветной круг, крутит его только видеокарта */
-#flow {
-  position: absolute;
-  inset: -60%;
-  display: none;
-  background: conic-gradient(from 0deg, var(--accent), var(--accent-2), var(--accent-3), var(--accent));
-  filter: blur(70px) saturate(1.2);
-  opacity: .55;
-  will-change: transform;
-  animation: spin 48s linear infinite;
-}
-body[data-wall="flow"] #flow { display: block; }
-body[data-wall="flow"] #start { background: #0b0c12; }
 
 /* «Волны»: три слоя волн бегут с разной скоростью */
 #waves { position: absolute; inset: 0; display: none; overflow: hidden; pointer-events: none;
@@ -806,8 +747,7 @@ body[data-wall="waves"] #waves { display: block; }
 @keyframes wave { to { transform: translateX(-33.333%); } }
 
 /* в покое живые обои замирают, если не выбрано «двигаться всё время» */
-body.calm:not(.wall-always) :is(#flow, #waves svg, .aurora i) { animation-play-state: paused; }
-body.wall-always .aurora i { animation-play-state: running; }
+body.calm:not(.wall-always) #waves svg { animation-play-state: paused; }
 
 /* белый текст на тёмных и пёстрых обоях */
 body.wall-contrast :is(#clock, #date, #stat, .tiles-hint, #greeting) { color: #fff; text-shadow: 0 1px 12px rgba(0, 0, 0, .45); }
@@ -824,15 +764,14 @@ body.wall-contrast #wallbtn { color: #fff; background: rgba(0, 0, 0, .3); border
   font: 600 10px/1.4 "Segoe UI", sans-serif;
   font-style: normal;
 }
-.w-waves { background: linear-gradient(180deg, #1d2140, #15161c 55%), #15161c; }
+.w-waves { background: #15161c; }
 .w-waves::after { content: ""; position: absolute; left: -10%; right: -10%; bottom: -12px; height: 34px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 60%, transparent); }
 .w-stars { background: radial-gradient(1px 1px at 20% 30%, #fff, transparent), radial-gradient(1px 1px at 70% 20%, #fff, transparent),
   radial-gradient(1.5px 1.5px at 45% 60%, #fff, transparent), radial-gradient(1px 1px at 85% 70%, #fff, transparent),
-  radial-gradient(120% 90% at 50% 115%, #2a1d5c, #0b0d1a 60%); }
+  #05060b; }
 .w-particles { background: radial-gradient(2px 2px at 25% 35%, var(--accent), transparent), radial-gradient(2px 2px at 60% 25%, var(--accent), transparent),
   radial-gradient(2px 2px at 75% 65%, var(--accent), transparent), radial-gradient(2px 2px at 35% 70%, var(--accent), transparent),
-  linear-gradient(28deg, transparent 49%, color-mix(in srgb, var(--accent) 40%, transparent) 50%, transparent 51%), #0c0e18; }
-.w-flow { background: conic-gradient(from 40deg, var(--accent), var(--accent-2), var(--accent-3), var(--accent)); filter: saturate(1.1); }
+  #0a0b10; }
 
 /* своё фото: на весь экран, с затемнением для читаемости */
 #wall {
@@ -884,11 +823,6 @@ body[data-wall="image"] #wallbtn { color: #fff; background: rgba(0, 0, 0, .3); b
   text-shadow: 0 1px 4px rgba(0, 0, 0, .5);
 }
 .walltile i { position: absolute; inset: 0; background: center / cover no-repeat; }
-.w-aurora { background: radial-gradient(circle at 15% 20%, #4f5bf5, transparent 60%), radial-gradient(circle at 85% 30%, #e04a9a, transparent 60%), radial-gradient(circle at 50% 100%, #18b6c9, transparent 60%), #15161c; }
-.w-sunset { background: radial-gradient(circle at 15% 20%, #ff7a45, transparent 60%), radial-gradient(circle at 85% 30%, #ff3d7f, transparent 60%), radial-gradient(circle at 50% 100%, #7b3fe4, transparent 60%), #1c1220; }
-.w-ocean { background: radial-gradient(circle at 15% 20%, #1e88e5, transparent 60%), radial-gradient(circle at 85% 30%, #00c2c7, transparent 60%), radial-gradient(circle at 50% 100%, #3949ab, transparent 60%), #0d1a24; }
-.w-forest { background: radial-gradient(circle at 15% 20%, #2e9d5b, transparent 60%), radial-gradient(circle at 85% 30%, #9ccc65, transparent 60%), radial-gradient(circle at 50% 100%, #00897b, transparent 60%), #0f1a14; }
-.w-night { background: radial-gradient(circle at 20% 25%, #3f51b5aa, transparent 55%), radial-gradient(circle at 80% 70%, #6a1b9aaa, transparent 55%), #07080f; }
 .w-mono { background: var(--bg); }
 .w-mono span { color: var(--text); text-shadow: none; }
 .w-photo { background: var(--hover); }
@@ -1126,23 +1060,6 @@ body.tiles-l #tiles { width: min(1000px, 100%); }
   display: none;
 }
 #backdrop.show { display: block; }
-/* Размытый снимок под библиотекой. Раньше размывал backdrop-filter у затемнения, и
-   при его проявлении движок пересчитывал размытие всего окна на каждом кадре — рывок.
-   Теперь размытая копия рисуется один раз, а проявляется только прозрачность. */
-#backdropsoft {
-  position: absolute;
-  inset: -24px;
-  width: calc(100% + 48px);
-  height: calc(100% + 48px);
-  object-fit: fill;
-  display: none;
-  opacity: 0;
-  filter: blur(18px) saturate(1.3);
-  transition: opacity .32s cubic-bezier(.25, .1, .25, 1);
-  will-change: opacity;
-}
-#backdropsoft.show { display: block; }
-#layer.hub #backdropsoft { opacity: 1; }
 #scrim {
   position: absolute;
   inset: 0;
@@ -1153,7 +1070,7 @@ body.tiles-l #tiles { width: min(1000px, 100%); }
 }
 #layer.hub #scrim { opacity: 1; }
 /* закрытие — быстрее, но до конца: слой убирается, когда фон уже светлый */
-#layer.closing :is(#scrim, #backdropsoft) { transition-duration: .2s; }
+#layer.closing #scrim { transition-duration: .2s; }
 
 /* библиотека — плавающая панель */
 #hub {
@@ -1171,8 +1088,10 @@ body.tiles-l #tiles { width: min(1000px, 100%); }
   transform: translateX(-50%);
 }
 #layer.hub #hub { display: flex; animation: hub-in .32s var(--spring); }
+/* параметры — окно поменьше: строкам настроек не нужна вся ширина */
+#hub[data-sec="settings"] { top: 48px; bottom: 48px; width: min(900px, calc(100% - 36px)); }
 #layer.closing #hub { animation: hub-out .16s var(--ease) forwards; }
-#layer.closing #scrim, #layer.closing #backdropsoft { opacity: 0; }
+#layer.closing #scrim { opacity: 0; }
 @keyframes hub-in { from { opacity: 0; transform: translateX(-50%) translateY(16px) scale(.97); } }
 @keyframes hub-out { to { opacity: 0; transform: translateX(-50%) translateY(10px) scale(.98); } }
 
@@ -1535,7 +1454,7 @@ body.bar-compact #chrome {
 body.bar-compact #toolbar { grid-area: tool; height: 46px; background: transparent; }
 /* строка адреса не тянется: короткая, а при вводе раскрывается */
 body.bar-compact #urlbox { flex: 0 0 auto; width: clamp(200px, 22vw, 340px); transition: width .28s var(--ease), background .15s; }
-body.bar-compact #urlbox:focus-within { width: clamp(300px, calc(100vw - 860px), 600px); }
+body.bar-compact #urlbox:has(#url:focus) { width: clamp(300px, calc(100vw - 860px), 600px); }
 body.bar-compact #titlebar { grid-area: title; height: 46px; align-items: center; background: transparent; padding-left: 2px; }
 body.bar-compact #tabs { height: 34px; align-items: center; padding: 0 6px; }
 /* много вкладок в одной строке — листаются колесом, а не наезжают на кнопки окна */
@@ -1781,7 +1700,7 @@ body.glass { --glass-frame: color-mix(in srgb, var(--frame) var(--glass-a), tran
              --glass-toolbar: color-mix(in srgb, var(--toolbar) var(--glass-a), transparent);
              --glass-surface: color-mix(in srgb, var(--surface) var(--glass-a), transparent);
              --glass-surface-2: color-mix(in srgb, var(--surface-2) calc(var(--glass-a) * .6), transparent); }
-body.glass #chrome { backdrop-filter: blur(22px) saturate(1.6); }
+body.glass #chrome { backdrop-filter: blur(22px); }
 body.glass #titlebar { background: var(--glass-frame); }
 body.glass :is(#toolbar, #favbar, #findbar), body.glass .tab.active { background: var(--glass-toolbar); }
 body.glass .tab .foot.l { background: radial-gradient(circle at 0 0, transparent 9.5px, var(--glass-toolbar) 10px); }
@@ -1800,9 +1719,9 @@ body.glass.start .start-inner { padding-top: calc(var(--bar-h) + 24px); padding-
 
 body.glass #sheet, body.glass .menu {
   background: var(--glass-surface);
-  backdrop-filter: blur(26px) saturate(1.6);
+  backdrop-filter: blur(26px);
 }
-body.glass #hub { background: var(--glass-surface); backdrop-filter: blur(30px) saturate(1.5); }
+body.glass #hub { background: var(--glass-surface); backdrop-filter: blur(30px); }
 body.glass #hubnav, body.glass .card { background: var(--glass-surface-2); }
 
 /* ---------- разделы параметров ---------- */
@@ -1817,6 +1736,8 @@ body.glass #hubnav, body.glass .card { background: var(--glass-surface-2); }
   padding: 8px 0 10px;
   background: var(--surface);
 }
+/* в режиме стекла полоса разделов такая же прозрачная, как само окно */
+body.glass .setcats { background: transparent; backdrop-filter: blur(16px); }
 .setcat {
   height: 32px;
   padding: 0 14px;
@@ -2426,7 +2347,7 @@ body.url-collapsed #urlbox.expanded {
 :root[data-palette] .tile:hover { background: var(--surface); box-shadow: none; }
 :root[data-palette] .menu { box-shadow: 0 12px 32px rgba(0, 0, 0, .5), 0 0 0 1px var(--border); }
 :root[data-palette] #urlbox { background: var(--bg); border: 1px solid var(--border); }
-:root[data-palette] #urlbox:focus-within { border-color: var(--accent); }
+:root[data-palette] #urlbox:has(#url:focus) { border-color: var(--accent); }
 /* Ryoku: скругление 6 px, только настоящие круги круглые */
 :root[data-palette="ryoku"] :is(.tab, .tab .bg, #urlbox, .menu, .card, .tile, .searchbox, .text-btn, .icon-btn, .mi, .tm-chip, .set .field, .seg button) { border-radius: 6px; }
 :root[data-palette="ryoku"] .tab { border-radius: 6px 6px 0 0; }

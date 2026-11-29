@@ -39,6 +39,10 @@ pub struct Installed {
     /// manifest_version: 2 в Chromium 157 уже не работает.
     #[serde(default)]
     pub mv: u64,
+    /// Когда поставлено (секунды Unix) — при синхронизации свежее удаление побеждает
+    /// старую установку, а новая установка — старое удаление.
+    #[serde(default)]
+    pub added: u64,
 }
 
 /// id расширения: 32 буквы от a до p.
@@ -310,6 +314,7 @@ pub fn describe(folder: &Path) -> Option<Installed> {
         icon: icon.trim_start_matches('/').to_string(),
         source: String::new(),
         mv: manifest["manifest_version"].as_u64().unwrap_or(0),
+        added: 0,
     })
 }
 

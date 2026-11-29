@@ -1066,6 +1066,24 @@ pub fn control_download(id: u64, action: &str) -> bool {
     })
 }
 
+/// Файл — в корзину (его можно вернуть). true — получилось.
+pub fn recycle(path: &str) -> bool {
+    use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
+    if !Path::new(path).is_file() {
+        return false;
+    }
+    // список путей для SHFileOperation заканчивается двумя нулями
+    let mut from: Vec<u16> = path.encode_utf16().collect();
+    from.extend([0, 0]);
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
+        ..Default::default()
+    };
+    unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
+}
+
 /// Ссылку открыли с Ctrl или колёсиком — такая вкладка открывается в фоне, как в Edge.
 pub fn background_click() -> bool {
     unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 || GetAsyncKeyState(VK_MBUTTON.0 as i32) < 0 }
