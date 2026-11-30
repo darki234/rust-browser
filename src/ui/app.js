@@ -415,7 +415,8 @@ function chromeShape() {
       const r = node.getBoundingClientRect();
       if (r.width < 2 || r.height < 2 || getComputedStyle(node).display === 'none') continue;
       const radius = parseFloat(getComputedStyle(node).borderTopLeftRadius) || 0;
-      parts.push([Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height) + 1, Math.round(radius)]);
+      // вырез чуть внутри скругления: снаружи него тёмный фон окна — на светлом сайте он был виден дугой
+      parts.push([Math.round(r.left), Math.round(r.top), Math.round(r.width) - 1, Math.round(r.height) - 1, radius ? Math.round(radius) + 1 : 0]);
     }
   }
   return { top, parts };
@@ -448,6 +449,13 @@ function reportChrome() {
   send('chrome', { height, side, float });
 }
 new ResizeObserver(reportChrome).observe(el.chrome);
+// скругление «Острова» меняется плавно, а размер при этом тот же — без этого форма
+// выреза снималась в начале анимации (скругление 0) и оставалась с квадратными углами
+for (const id of ['#toolbar', '#favbar', '#findbar']) {
+  $(id).addEventListener('transitionend', (event) => {
+    if (event.target === event.currentTarget && event.propertyName.includes('radius')) reportChrome();
+  });
+}
 addEventListener('resize', reportChrome);
 
 // Прокрутка вниз прячет остров (страницу видно целиком), вверх — возвращает.
@@ -725,6 +733,37 @@ let lastBookmarked = false;
 let lastBlocked = 0;
 let lastZoom = 1;
 
+// Панель в цвет сайта: фон — цвет верхнего края страницы, текст и подсветки —
+// тёмные на светлом сайте и светлые на тёмном. Переменные ставятся только на #chrome.
+const TINT_VARS = ['--frame', '--toolbar', '--surface', '--text', '--muted', '--faint', '--border', '--hover', '--press', '--glass-frame', '--glass-toolbar'];
+let tintKey = '';
+function siteTint(tab) {
+  const color = S.settings.siteTint !== false && !tab.start && tab.siteColor ? tab.siteColor : '';
+  if (color === tintKey) return;
+  tintKey = color;
+  const style = el.chrome.style;
+  document.body.classList.toggle('site-tint', !!color);
+  if (!color) { for (const name of TINT_VARS) style.removeProperty(name); return; }
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 150;
+  const ink = light ? '0, 0, 0' : '255, 255, 255';
+  const shade = light ? '#000' : '#fff';
+  const vars = {
+    '--toolbar': color,
+    '--frame': `color-mix(in srgb, ${color} 93%, ${shade})`,
+    '--surface': `color-mix(in srgb, ${color} 94%, ${shade})`,
+    '--text': light ? '#1b1c20' : '#f1f1f4',
+    '--muted': `rgba(${ink}, .6)`,
+    '--faint': `rgba(${ink}, .5)`,
+    '--border': `rgba(${ink}, .1)`,
+    '--hover': `rgba(${ink}, .07)`,
+    '--press': `rgba(${ink}, .12)`,
+  };
+  vars['--glass-frame'] = vars['--frame'];
+  vars['--glass-toolbar'] = color;
+  for (const [name, value] of Object.entries(vars)) style.setProperty(name, value);
+}
+
 function renderToolbar() {
   const tab = activeTab();
   if (!tab) return;
@@ -735,6 +774,7 @@ function renderToolbar() {
     updateLive();
   }
   if (switched && tab.start) wake();
+  siteTint(tab);
 
   el.back.disabled = !tab.canBack;
   el.forward.disabled = !tab.canForward;
@@ -2253,6 +2293,8 @@ const SETTINGS_CATS = [
       ...paletteFree([colorSetting(),
         setting('Подкрасить рамку окна', 'Полоса вкладок и панель слегка окрашиваются в цвет браузера',
           toggle(() => S.settings.tintFrame, (value) => set('tint_frame', value)))]),
+      setting('Панель в цвет сайта', 'Вкладки и адресная строка принимают цвет шапки открытого сайта',
+        toggle(() => S.settings.siteTint !== false, (value) => set('site_tint', value))),
       glassSetting(),
       setting('Тёмная тема для всех сайтов', 'Светлые сайты становятся тёмными, картинки и видео не меняются. Для одного сайта — меню «⋯» → «Тёмная тема для этого сайта»',
         toggle(() => S.settings.darkAll, (value) => set('dark_all', value))),

@@ -148,6 +148,11 @@ body.fullscreen #chrome { display: none; }
 body.maximized .rz { display: none; }
 
 /* полоса заголовка с вкладками */
+/* панель в цвет сайта: цвет меняется плавно, когда переходишь между сайтами */
+body.site-tint :is(#chrome, #titlebar, #toolbar, .tab.active) { transition: background-color .25s, color .25s; }
+/* цвет текста наследуется уже вычисленным от body — на панели его надо задать заново */
+body.site-tint #chrome { color: var(--text); }
+
 #titlebar {
   height: 42px;
   display: flex;
