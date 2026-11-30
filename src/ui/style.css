@@ -1088,8 +1088,6 @@ body.tiles-l #tiles { width: min(1000px, 100%); }
   transform: translateX(-50%);
 }
 #layer.hub #hub { display: flex; animation: hub-in .32s var(--spring); }
-/* параметры — окно поменьше: строкам настроек не нужна вся ширина */
-#hub[data-sec="settings"] { top: 48px; bottom: 48px; width: min(900px, calc(100% - 36px)); }
 #layer.closing #hub { animation: hub-out .16s var(--ease) forwards; }
 #layer.closing #scrim { opacity: 0; }
 @keyframes hub-in { from { opacity: 0; transform: translateX(-50%) translateY(16px) scale(.97); } }
