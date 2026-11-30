@@ -267,8 +267,6 @@ struct Tab {
     pw_form: bool,
     /// На странице есть видео — для «картинки в картинке».
     video: bool,
-    /// Цвет верхнего края страницы (его присылает сама страница).
-    site_color: Option<[u8; 3]>,
     /// Сколько раз подряд адрес уже перезапрашивали после обрыва и когда в последний раз.
     retries: (String, u8, Option<Instant>),
     /// Когда страница вкладки в прошлый раз перестала отвечать.
@@ -317,7 +315,6 @@ impl Tab {
             failed: false,
             pw_form: false,
             video: false,
-            site_color: None,
             retries: (String::new(), 0, None),
             hung_at: None,
             lang: String::new(),
@@ -1077,7 +1074,6 @@ fn build_tab(app: &mut App, id: u32, bounds: Rect) -> wry::Result<WebView> {
         .with_initialization_script(passwords::PAGE_SCRIPT)
         .with_initialization_script(webstore::STORE_SCRIPT)
         .with_initialization_script(SCROLL_SCRIPT)
-        .with_initialization_script(SITE_COLOR_SCRIPT)
         .with_initialization_script(SELECTION_SCRIPT)
         .with_initialization_script(PREFETCH_SCRIPT)
         .with_initialization_script(BOOST_SCRIPT)
@@ -2639,7 +2635,6 @@ impl App {
                 _ => return,
             },
             "tint_frame" => settings.tint_frame = value.as_bool().unwrap_or(settings.tint_frame),
-            "site_tint" => settings.site_tint = value.as_bool().unwrap_or(settings.site_tint),
             "wallpaper_always" => {
                 settings.wallpaper_always = value.as_bool().unwrap_or(settings.wallpaper_always)
             }
@@ -3945,7 +3940,6 @@ impl App {
                     "zoom": tab.zoom,
                     "audio": tab.audio,
                     "video": tab.video,
-                    "siteColor": tab.site_color.filter(|_| !tab.failed).map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")),
                     "shot": self.shot_versions.get(&tab.id).copied().unwrap_or(0),
                     "muted": tab.muted,
                     "sleeping": tab.sleeping || (tab.webview.is_none() && !tab.url.is_empty()),
@@ -3985,7 +3979,6 @@ impl App {
                 "batterySaver": settings.battery_saver,
                 "accent": settings.accent,
                 "tintFrame": settings.tint_frame,
-                "siteTint": settings.site_tint,
                 "glass": settings.glass,
                 "islandWidth": settings.island_width,
                 "islandRadius": settings.island_radius,
@@ -4451,16 +4444,6 @@ impl App {
                     let result = if texts.is_empty() { Ok(Vec::new()) } else { translate_batch(&texts) };
                     let _ = proxy.send_event(UserEvent::PageTranslated(id, batch, result));
                 });
-            }
-            "site_color" => {
-                let rgb: Option<[u8; 3]> = message["rgb"].as_array().filter(|a| a.len() == 3).and_then(|a| {
-                    let v: Vec<u8> = a.iter().filter_map(|n| n.as_u64()).map(|n| n.min(255) as u8).collect();
-                    (v.len() == 3).then(|| [v[0], v[1], v[2]])
-                });
-                if let Some(tab) = self.tab_mut(id).filter(|t| t.site_color != rgb) {
-                    tab.site_color = rgb;
-                    self.dirty = true;
-                }
             }
             "has_video" => {
                 if let Some(tab) = self.tab_mut(id).filter(|t| !t.video) {
@@ -5502,71 +5485,6 @@ fn translate_text(text: &str) -> Result<(String, String, String), String> {
     }
     Ok((translated, from, "ru".into()))
 }
-
-/// Цвет верхнего края страницы — панель браузера красится в него и сливается с сайтом.
-/// Берём фон того, что у самого верха (шапка сайта), иначе его theme-color, иначе фон страницы.
-const SITE_COLOR_SCRIPT: &str = r#"(() => {
-  if (window.top !== window || window.__rbTint) return;
-  window.__rbTint = true;
-  let sent = '';
-  const parse = (c) => {
-    const m = /rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?/.exec(c || '');
-    if (!m) return null;
-    const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : +m[4];
-    return a < 0.85 ? null : [Math.round(+m[1]), Math.round(+m[2]), Math.round(+m[3])];
-  };
-  const resolve = (value) => {
-    const probe = document.createElement('i');
-    probe.style.cssText = 'display:none';
-    probe.style.color = value;
-    document.documentElement.appendChild(probe);
-    const color = getComputedStyle(probe).color;
-    probe.remove();
-    return color;
-  };
-  const at = (x) => {
-    for (let el = document.elementFromPoint(x, 3); el; el = el.parentElement) {
-      const c = parse(getComputedStyle(el).backgroundColor);
-      if (c) return c.join(',');
-    }
-    return '';
-  };
-  const pick = () => {
-    // несколько точек вдоль верхнего края: всплывающее окно посередине не должно перекрасить панель —
-    // если края совпадают, берём их цвет, иначе самый частый
-    const w = document.documentElement.clientWidth || innerWidth;
-    const points = [6, w * 0.25, w * 0.5, w * 0.75, w - 6].map(at);
-    const edge = points[0] && points[0] === points[4] ? points[0] : '';
-    const count = {};
-    for (const p of points) if (p) count[p] = (count[p] || 0) + 1;
-    const best = edge || Object.keys(count).sort((x, y) => count[y] - count[x])[0];
-    if (best) return best.split(',').map(Number);
-    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
-      if (meta.media && !matchMedia(meta.media).matches) continue;
-      const c = parse(resolve(meta.content));
-      if (c) return c;
-    }
-    // фона нет нигде — страница на белом холсте (или на тёмном, если сайт сам тёмный)
-    const dark = getComputedStyle(document.documentElement).colorScheme.includes('dark') && matchMedia('(prefers-color-scheme: dark)').matches;
-    return dark ? [18, 18, 18] : [255, 255, 255];
-  };
-  const report = () => {
-    if (document.visibilityState !== 'visible' || !document.documentElement) return;
-    let rgb;
-    try { rgb = pick(); } catch (e) { return; }
-    const key = rgb.join(',');
-    if (key === sent) return;
-    sent = key;
-    try { window.chrome.webview.postMessage(JSON.stringify({ cmd: 'site_color', rgb })); } catch (e) {}
-  };
-  addEventListener('DOMContentLoaded', report);
-  addEventListener('load', report);
-  addEventListener('visibilitychange', report);
-  let wait = 0;
-  addEventListener('scroll', () => { clearTimeout(wait); wait = setTimeout(report, 250); }, { capture: true, passive: true });
-  // сайты меняют тему и шапку на ходу (YouTube, переходы без перезагрузки)
-  setInterval(report, 1500);
-})();"#;
 
 const SCROLL_SCRIPT: &str = r#"(() => {
   if (window.top !== window || window.__rbScroll) return;

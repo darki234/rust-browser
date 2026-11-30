@@ -67,8 +67,6 @@ pub struct Settings {
     pub accent: String,
     /// Подкрашивать рамку окна цветом акцента.
     pub tint_frame: bool,
-    /// Полоса вкладок и адресная строка принимают цвет открытого сайта.
-    pub site_tint: bool,
     /// Прозрачность панелей в процентах (0 — непрозрачные).
     pub glass: u32,
     /// «Остров»: ширина в процентах окна, скругление в процентах, вкладки внутри.
@@ -148,7 +146,6 @@ impl Default for Settings {
             battery_saver: true,
             accent: String::new(),
             tint_frame: false,
-            site_tint: true,
             glass: 0,
             island_width: 62,
             island_radius: 100,
