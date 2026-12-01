@@ -9,12 +9,14 @@ import tempfile
 here = pathlib.Path(__file__).parent
 inkscape = r"C:\Program Files\Inkscape\bin\inkscape.exe"
 svg = here / "icon.svg"
+small = here / "icon-small.svg"  # гайка спереди: 16–32 px
 
 
 def render(size: int) -> bytes:
+    source = small if size <= 32 else svg
     with tempfile.TemporaryDirectory() as tmp:
         out = pathlib.Path(tmp) / f"{size}.png"
-        subprocess.run([inkscape, str(svg), "--export-type=png", f"--export-filename={out}",
+        subprocess.run([inkscape, str(source), "--export-type=png", f"--export-filename={out}",
                         "-w", str(size), "-h", str(size)], check=True, capture_output=True)
         return out.read_bytes()
 

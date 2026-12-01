@@ -3675,7 +3675,7 @@ el.url.addEventListener('blur', () => setTimeout(() => {
 
 // ---------- заставка запуска ----------
 
-const LOGO = `<svg class="logo" viewBox="0 0 512 512" aria-hidden="true"> <rect class="sq" x="20" y="20" width="472" height="472" rx="128" fill="#f2672a"/> <g class="trails" stroke="#ffffff" stroke-linecap="round" fill="none"> <path pathLength="100" class="trail t1" d="M92 236 L262 174" stroke-width="22" stroke-opacity=".55"/> <path pathLength="100" class="trail t2" d="M70 330 L292 262" stroke-width="30" stroke-opacity=".9"/> <path pathLength="100" class="trail t3" d="M128 410 L300 290" stroke-width="22" stroke-opacity=".4"/> </g> <g class="arrow"> <path d="m 250,112 164,188 -82,6 48,90 -42,22 -46,-92 -54,58 z" fill="#ffffff" stroke="#3a1606" stroke-opacity=".22" stroke-width="6" stroke-linejoin="round" transform="matrix(0.28729692,0.7893418,-0.7893418,0.28729692,432.46762,-59.048619)"/> </g> </svg>`;
+const LOGO = `<svg class="logo" viewBox="0 0 512 512" aria-hidden="true"> <g class="sq"><g transform="translate(-14,-14) scale(5.4)"> <polygon points="10,38 30,55.3 30,79.3 10,62" fill="#d95a22"/> <polygon points="30,55.3 70,55.3 70,79.3 30,79.3" fill="#c24c1a"/> <polygon points="70,55.3 90,38 90,62 70,79.3" fill="#a8401a"/> <polygon points="90,38 70,55.3 30,55.3 10,38 30,20.7 70,20.7" fill="#f2672a"/> <ellipse cx="50" cy="38" rx="17" ry="8.5" fill="#1d1d22"/> <path d="M36 40 A17 8.5 0 0 0 64 40" fill="none" stroke="#5a2410" stroke-width="2"/> </g></g> </svg>`;
 
 const SPLASHES = {
   compass: { name: 'Комета', ms: 1350 },
