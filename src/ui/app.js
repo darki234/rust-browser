@@ -3678,12 +3678,10 @@ el.url.addEventListener('blur', () => setTimeout(() => {
 const SPLASHES = {
   oxidize: { name: 'Окисление', ms: 1550 },
   screw: { name: 'Закручивание', ms: 1600 },
-  blueprint: { name: 'Чертёж', ms: 1700 },
+  blueprint: { name: 'Чертёж', ms: 2000 },
   alloy: { name: 'Сплав', ms: 1750 },
-  stamp: { name: 'Штамп', ms: 1400 },
   hexgrid: { name: 'Соты', ms: 1600 },
   wrench: { name: 'Ключ', ms: 1800 },
-  warp: { name: 'Гиперпрыжок', ms: 1300 },
   minimal: { name: 'Минимализм', ms: 750 },
 };
 // заставки до смены значка — показываем «Окисление»
@@ -3739,14 +3737,56 @@ const SPLASH_SCENES = {
   },
   // гайка спереди наворачивается тремя щелчками и наклоняется
   screw: () => scene(nutSvg(PATINA, 'front') + ticks()),
-  // контур как на чертеже, затем грани заливаются
+  // лист чертежа: рамка и штамп, три вида гайки с осевыми, размерами и резьбой; потом остаётся одна гайка
   blueprint: () => {
-    const outline = Object.entries(NUT_FACES).map(([k, p]) => `<polygon class="ln ln-${k}" pathLength="1" points="${p}"/>`).join('')
-      + '<ellipse class="ln ln-h" pathLength="1" cx="50" cy="38" rx="17" ry="8.5"/>';
-    const dims = '<g class="dims"><line class="axis" x1="2" y1="38" x2="98" y2="38"/><line class="axis" x1="50" y1="8" x2="50" y2="90"/>'
-      + '<line x1="10" y1="88" x2="90" y2="88"/><line x1="10" y1="84" x2="10" y2="92"/><line x1="90" y1="84" x2="90" y2="92"/>'
-      + '<line x1="96" y1="62" x2="96" y2="79.3"/><line x1="93" y1="62" x2="99" y2="62"/><line x1="93" y1="79.3" x2="99" y2="79.3"/></g>';
-    return scene(dims + `<g class="fill">${nutSvg(PATINA)}</g><g class="outline">${outline}</g>`);
+    // d — когда элемент начинает появляться (секунды)
+    const ln = (shape, d, extra = '') => shape.replace(/^<(\w+)/, `<$1 class="ln${extra}" pathLength="1" style="--d:${d}s"`);
+    const thin = (shape, d, cls = 'thin') => shape.replace(/^<(\w+)/, `<$1 class="${cls}" style="--d:${d}s"`);
+    const label = (x, y, text, d, anchor = 'middle') => `<text class="lbl" x="${x}" y="${y}" text-anchor="${anchor}" style="--d:${d}s">${text}</text>`;
+    // размер: выносные линии, размерная линия с засечками и число
+    const dimH = (x1, x2, y, from, text, d) => thin(`<line x1="${x1}" y1="${from}" x2="${x1}" y2="${y + 3}"/>`, d)
+      + thin(`<line x1="${x2}" y1="${from}" x2="${x2}" y2="${y + 3}"/>`, d)
+      + thin(`<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}"/>`, d + 0.05)
+      + thin(`<path d="M${x1 - 1.6} ${y + 1.6} l3.2 -3.2 M${x2 - 1.6} ${y + 1.6} l3.2 -3.2"/>`, d + 0.1, 'thin tick')
+      + label((x1 + x2) / 2, y - 2.2, text, d + 0.15);
+    const dimV = (y1, y2, x, from, text, d, side = 1) => thin(`<line x1="${from}" y1="${y1}" x2="${x + 3 * side}" y2="${y1}"/>`, d)
+      + thin(`<line x1="${from}" y1="${y2}" x2="${x + 3 * side}" y2="${y2}"/>`, d)
+      + thin(`<line x1="${x}" y1="${y1}" x2="${x}" y2="${y2}"/>`, d + 0.05)
+      + thin(`<path d="M${x - 1.6} ${y1 + 1.6} l3.2 -3.2 M${x - 1.6} ${y2 + 1.6} l3.2 -3.2"/>`, d + 0.1, 'thin tick')
+      + label(x + 3.5 * side, (y1 + y2) / 2 + 2.4, text, d + 0.15, side > 0 ? 'start' : 'end');
+
+    // вид спереди (слева): шестигранник, фаска, отверстие, резьба тонкой дугой на три четверти
+    const fx = -72, R = 26;
+    const hex = [0, 60, 120, 180, 240, 300].map((a) => `${(fx + Math.cos(a * Math.PI / 180) * R).toFixed(1)},${(50 + Math.sin(a * Math.PI / 180) * R).toFixed(1)}`).join(' ');
+    const front = thin(`<line x1="${fx - 34}" y1="50" x2="${fx + 34}" y2="50"/>`, 0.12, 'axis')
+      + thin(`<line x1="${fx}" y1="16" x2="${fx}" y2="84"/>`, 0.14, 'axis')
+      + ln(`<polygon points="${hex}"/>`, 0.18)
+      + ln(`<circle cx="${fx}" cy="50" r="22.5"/>`, 0.34, ' fine')
+      + ln(`<circle cx="${fx}" cy="50" r="10.5"/>`, 0.42)
+      + ln(`<path d="M${fx + 13} 50 A13 13 0 1 1 ${fx} 37"/>`, 0.5, ' fine')
+      + dimV(27.5, 72.5, fx - 36, fx - 14, 'S 36', 0.6, -1)
+      + dimH(fx - R, fx + R, 88, 76, '41,6', 0.66)
+      + thin(`<path d="M${fx + 7} 42 L${fx + 20} 12 H${fx + 34}"/>`, 0.74)
+      + label(fx + 21, 10, 'M24', 0.8, 'start');
+
+    // вид сбоку (справа): высота гайки, рёбра граней, скрытое отверстие пунктиром, фаски
+    const sx = 122, W = 52, top = 38.75, bot = 61.25;
+    const side = thin(`<line x1="${sx + W / 2}" y1="26" x2="${sx + W / 2}" y2="74"/>`, 0.2, 'axis')
+      + ln(`<path d="M${sx + 3} ${top} H${sx + W - 3} L${sx + W} ${top + 3} V${bot - 3} L${sx + W - 3} ${bot} H${sx + 3} L${sx} ${bot - 3} V${top + 3} Z"/>`, 0.28)
+      + ln(`<path d="M${sx + 13} ${top} V${bot} M${sx + W - 13} ${top} V${bot}"/>`, 0.44, ' fine')
+      + thin(`<path d="M${sx + W / 2 - 10.5} ${top} V${bot} M${sx + W / 2 + 10.5} ${top} V${bot}"/>`, 0.5, 'thin hidden')
+      + dimV(top, bot, sx + W + 8, sx + W + 1, 'm 18', 0.62)
+      + thin(`<path d="M${sx + W - 1.5} ${top + 1.5} L${sx + W + 10} ${top - 12} H${sx + W + 22}"/>`, 0.72)
+      + label(sx + W + 11, top - 13.8, '30°', 0.78, 'start');
+
+    // главный вид — сама гайка: контур, осевые, размеры; в конце грани заливаются цветом
+    const iso = Object.entries(NUT_FACES).map(([k, p], i) => ln(`<polygon points="${p}"/>`, [0.3, 0.38, 0.46, 0.22][i])).join('')
+      + ln('<ellipse cx="50" cy="38" rx="17" ry="8.5"/>', 0.56);
+    const isoAux = thin('<line x1="2" y1="38" x2="98" y2="38"/>', 0.16, 'axis') + thin('<line x1="50" y1="8" x2="50" y2="90"/>', 0.18, 'axis')
+      + dimH(10, 90, 94, 82, '41,6', 0.7);
+
+    return scene(`<g class="aux">${front}${side}${isoAux}</g>`
+      + `<g class="fill">${nutSvg(PATINA)}</g><g class="outline">${iso}</g>`, 'bp');
   },
   // медь и олово стекаются, капля застывает шестигранником и зеленеет
   alloy: () => scene(
@@ -3756,69 +3796,65 @@ const SPLASH_SCENES = {
     + `<animate attributeName="d" values="${sixPath(19, true)};${sixPath(40, false)}" begin=".44s" dur=".44s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".3 0 .1 1"/>`
     + '<animate attributeName="fill" values="#b08d57;#3aa58a" begin=".84s" dur=".3s" fill="freeze"/></path>'
     + nutSvg(PATINA, 'front')),
-  // гайка падает и впечатывается
-  stamp: () => scene('<ellipse class="ring r1" cx="50" cy="80" rx="34" ry="9"/><ellipse class="ring r2" cx="50" cy="80" rx="34" ry="9"/>'
-    + '<g class="debris">' + [[-34, -14], [-24, -26], [-12, -18], [14, -22], [26, -28], [36, -12]].map(([x, y], i) =>
-      `<rect x="48.5" y="76" width="3" height="3" style="--x:${x}px;--y:${y}px;--r:${(i % 2 ? 1 : -1) * (90 + i * 40)}deg"/>`).join('') + '</g>'
-    + `<g class="drop-in">${nutSvg(PATINA)}</g>`),
   // соты разлетаются по экрану и собираются в одну гайку
   hexgrid: () => scene(`<g class="pop">${nutSvg(PATINA)}</g>`),
   // ключ заходит, проворачивает гайку на грань и уходит
   wrench: () => scene(`<g class="asm">${nutSvg(PATINA, 'front')}`
     + '<g transform="translate(50 50)"><g class="wr">'
-    + '<rect x="40" y="-50" width="22" height="100" rx="11" fill="#a3afbf"/>'
-    + '<rect x="-30" y="-50" width="84" height="14" rx="7" fill="#a3afbf"/>'
-    + '<rect x="-30" y="36" width="84" height="14" rx="7" fill="#a3afbf"/>'
-    + '<rect x="54" y="-11" width="150" height="22" rx="11" fill="#8c99a8"/>'
-    + '<circle cx="190" cy="0" r="5" class="wr-hole"/></g></g></g>' + ticks()),
-  warp: () => scene(nutSvg(PATINA)),
+    + '<path class="wr-body" d="M-34 -35.5 L36 -35.5 Q42 -35.5 42 -29.5 L42 29.5 Q42 35.5 36 35.5 L-34 35.5 Q-36 46 -22.4 49.1 '
+    + 'A60 60 0 0 0 70.8 12 L212 8.5 A8.5 8.5 0 0 0 212 -8.5 L70.8 -12 A60 60 0 0 0 -22.4 -49.1 Q-36 -46 -34 -35.5 Z"/>'
+    + '<rect class="wr-groove" x="92" y="-3.5" width="96" height="7" rx="3.5"/>'
+    + '<circle class="wr-hole" cx="206" cy="0" r="4"/></g></g></g>' + ticks()),
   minimal: () => scene(nutSvg(PATINA)),
 };
 
-/** Соты на весь экран: каждая ячейка знает, далеко ли она от центра и куда ей лететь. */
-function hexField() {
-  const w = innerWidth, hh = innerHeight, R = 34, dx = R * 1.5, dy = R * Math.sqrt(3);
+/** Соты на весь экран рисуются на холсте: волна от центра, потом все ячейки стягиваются в середину.
+ *  Ячейки SVG движок перерисовывал на каждом кадре — заставка дёргалась. */
+function hexCanvas(canvas, until) {
+  const ctx = canvas.getContext('2d');
+  const dpr = devicePixelRatio || 1;
+  const w = innerWidth, hh = innerHeight;
+  canvas.width = w * dpr;
+  canvas.height = hh * dpr;
+  ctx.scale(dpr, dpr);
+  const R = 40, dx = R * 1.5, dy = R * Math.sqrt(3);
   const cx = w / 2, cy = hh / 2, max = Math.hypot(cx, cy);
-  const hex = [0, 60, 120, 180, 240, 300].map((a) => `${(Math.cos(a * Math.PI / 180) * (R - 3)).toFixed(1)},${(Math.sin(a * Math.PI / 180) * (R - 3)).toFixed(1)}`).join(' ');
-  let cells = '';
+  const ink = getComputedStyle(document.documentElement).getPropertyValue('--text').trim() || '#eceef5';
+  const cells = [];
   for (let i = -1; i * dx < w + R; i++) {
     for (let j = -1; j * dy < hh + R; j++) {
       const x = i * dx, y = j * dy + (i % 2 ? dy / 2 : 0);
-      const d = Math.hypot(x - cx, y - cy) / max;
-      const tone = (i * 7 + j * 13) % 9 === 0 ? ' tone' : '';
-      // сдвиг — у обёртки: собственный transform ячейки занят анимацией
-      cells += `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><polygon class="cell${tone}" points="${hex}" style="--d:${d.toFixed(3)};--tx:${(cx - x).toFixed(0)}px;--ty:${(cy - y).toFixed(0)}px"/></g>`;
+      cells.push({ x, y, d: Math.hypot(x - cx, y - cy) / max, tone: (i * 7 + j * 13) % 9 === 0 });
     }
   }
-  return `<svg class="field" viewBox="0 0 ${w} ${hh}" aria-hidden="true">${cells}</svg>`;
-}
-
-/** Звёзды летят навстречу — рисуем на холсте, пока идёт заставка. */
-function warpStars(canvas, until) {
-  const ctx = canvas.getContext('2d');
-  const dpr = devicePixelRatio || 1;
-  const w = (canvas.width = innerWidth * dpr);
-  const hgt = (canvas.height = innerHeight * dpr);
-  const stars = Array.from({ length: 420 }, () => ({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: Math.random() }));
+  const unit = [0, 1, 2, 3, 4, 5].map((k) => [Math.cos(k * Math.PI / 3) * (R - 3), Math.sin(k * Math.PI / 3) * (R - 3)]);
+  const clamp = (v) => Math.min(1, Math.max(0, v));
+  const back = (v) => { const c1 = 1.5, c3 = c1 + 1; return 1 + c3 * (v - 1) ** 3 + c1 * (v - 1) ** 2; };
   const start = performance.now();
   const frame = (now) => {
-    if (now > until || !canvas.isConnected) return;
+    if (!canvas.isConnected) return;
     const t = (now - start) / 1000;
-    const speed = 0.004 + Math.min(t, 1) ** 2 * 0.05; // разгон
-    ctx.fillStyle = 'rgba(3, 4, 12, .32)';
-    ctx.fillRect(0, 0, w, hgt);
-    ctx.lineCap = 'round';
-    for (const s of stars) {
-      const pz = s.z;
-      s.z -= speed;
-      if (s.z <= 0.02) { s.x = Math.random() * 2 - 1; s.y = Math.random() * 2 - 1; s.z = 1; continue; }
-      const k = 0.5 / s.z, pk = 0.5 / pz;
-      const x = w / 2 + s.x * k * w / 2, y = hgt / 2 + s.y * k * hgt / 2;
-      const px = w / 2 + s.x * pk * w / 2, py = hgt / 2 + s.y * pk * hgt / 2;
-      ctx.strokeStyle = `hsla(${230 + s.x * 60}, 90%, ${70 + (1 - s.z) * 30}%, ${1 - s.z})`;
-      ctx.lineWidth = (1 - s.z) * 3 * dpr;
-      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(x, y); ctx.stroke();
+    ctx.clearRect(0, 0, w, hh);
+    if (now > until) return;
+    for (const tone of [false, true]) {
+      ctx.beginPath();
+      for (const c of cells) {
+        if (c.tone !== tone) continue;
+        const grow = back(clamp((t - c.d * 0.34) / 0.42));
+        const e = clamp((t - (0.64 + (1 - c.d) * 0.12)) / 0.5) ** 3;
+        const k = grow * (1 - 0.85 * e);
+        if (k <= 0.01 || e >= 0.98) continue;
+        const x = c.x + (cx - c.x) * e, y = c.y + (cy - c.y) * e;
+        ctx.moveTo(x + unit[0][0] * k, y + unit[0][1] * k);
+        for (let n = 1; n < 6; n++) ctx.lineTo(x + unit[n][0] * k, y + unit[n][1] * k);
+        ctx.closePath();
+      }
+      ctx.globalAlpha = 1 - clamp((t - 0.9) / 0.35);
+      ctx.fillStyle = tone ? 'rgba(58, 165, 138, .5)' : ink;
+      if (!tone) ctx.globalAlpha *= 0.07;
+      ctx.fill();
     }
+    ctx.globalAlpha = 1;
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -3835,11 +3871,16 @@ function playSplash(kind, preview = false) {
   const title = h('div', { class: 'stitle' }, ...[...'Alloy'].map((ch, i) => h('span', { style: `--i:${i}` }, ch)));
   const logo = h('div', { class: 'slogo' });
   logo.innerHTML = SPLASH_SCENES[kind]();
-  const bg = h('div', { class: 'sbg' });
-  if (kind === 'hexgrid') bg.innerHTML = hexField();
-  box.replaceChildren(bg, kind === 'warp' ? h('canvas', { class: 'swarp' }) : '',
+  box.replaceChildren(h('div', { class: 'sbg' }), kind === 'hexgrid' ? h('canvas', { class: 'scanvas' }) : '',
     h('div', { class: 'scenter' }, logo, title, h('div', { class: 'sbar' }, h('i'))));
-  if (kind === 'warp') warpStars(box.querySelector('canvas'), performance.now() + info.ms + 600);
+  if (kind === 'hexgrid') hexCanvas(box.querySelector('canvas'), performance.now() + 1500);
+  if (kind === 'blueprint') {
+    // рамка листа и штамп в углу, как на настоящем чертеже
+    const cells = [['<b>ALLOY</b>', 'Лист 1'], ['Гайка шестигранная М24', 'Масштаб 1:1'], ['Бронза, патина', 'Изм. 0.3']];
+    const block = h('div', { class: 'bp-block' });
+    block.innerHTML = cells.flat().map((text, i) => `<span style="--i:${i}">${text}</span>`).join('');
+    box.querySelector('.sbg').after(h('div', { class: 'bp-frame' }), block);
+  }
   let done = false;
   const run = ++splashRun;
   const finish = () => {
