@@ -2069,9 +2069,9 @@ impl App {
                 }
             },
             UserEvent::PageFocused(id) => {
-                // щелчок по живой странице вокруг библиотеки закрывает её, как раньше по затемнению
+                // щелчок по живой странице вокруг библиотеки или меню закрывает их, как раньше по затемнению
                 if self.hub_shape.is_some() && self.overlay == Overlay::Full {
-                    let _ = self.ui.evaluate_script("closeHub()");
+                    let _ = self.ui.evaluate_script("if (menuKind) closeMenu(); else closeHub()");
                 }
                 // щёлкнули во вторую половину разделённого экрана — адрес и кнопки теперь её
                 if id != self.active && self.visible_with(self.active).contains(&id) {

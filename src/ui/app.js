@@ -1622,7 +1622,7 @@ function widgetFrame(w, title, body, extra = []) {
   const head = h('div', { class: 'whead' },
     h('span', { class: 'wtitle' }, icon(WIDGET_KINDS[w.kind].icon, 14), title),
     ...extra,
-    h('button', { class: 'wbtn', title: w.wide ? 'Сделать узким' : 'Сделать широким', onclick: () => { patchWidget(w.id, { wide: !w.wide }); saveWidgets(true); renderWidget(w); renderWidgets(); } }, icon(w.wide ? 'shrink' : 'expand', 14)),
+    h('button', { class: 'wbtn wsize', title: w.wide ? 'Сделать узким' : 'Сделать широким', onclick: () => { patchWidget(w.id, { wide: !w.wide }); saveWidgets(true); renderWidget(w); renderWidgets(); } }, icon(w.wide ? 'shrink' : 'expand', 14)),
     h('button', { class: 'wbtn', title: 'Убрать виджет', onclick: () => removeWidget(w.id) }, icon('x', 14)));
   const node = h('section', { class: 'widget w-' + w.kind + (w.wide ? ' wide' : ''), draggable: 'true' }, head, body);
   node.dataset.id = w.id;
@@ -1639,7 +1639,9 @@ function widgetFrame(w, title, body, extra = []) {
     const dragged = $('#widgets .widget.dragging');
     if (!dragged || dragged === node) return;
     const r = node.getBoundingClientRect();
-    const after = event.clientX > r.left + r.width / 2;
+    // в колонке виджеты идут сверху вниз, в узком окне — сеткой
+    const column = getComputedStyle($('#widgets')).flexDirection === 'column' && getComputedStyle($('#widgets')).display === 'flex';
+    const after = column ? event.clientY > r.top + r.height / 2 : event.clientX > r.left + r.width / 2;
     node.parentNode.insertBefore(dragged, after ? node.nextSibling : node);
   });
   node.addEventListener('drop', (event) => {
@@ -2019,6 +2021,7 @@ async function showMenu(kind, nodes, place) {
   // в невысоком окне длинное меню не уходит за нижний край, а прокручивается
   el.menu.style.maxHeight = Math.max(120, innerHeight - el.menu.offsetTop - 8) + 'px';
   el.menu.focus();
+  reportHubShape();
 }
 
 function closeMenu() {
@@ -2289,13 +2292,16 @@ function closeHub(instant = false) {
 let hubShapeKey = '';
 function reportHubShape() {
   let parts = null;
-  if (hubSection && layerKind === 'hub' && !menuKind && el.layer.classList.contains('open')) {
-    const rect = (node, radius = 0) => {
-      const b = node.getBoundingClientRect();
-      // вырез чуть внутри скругления, чтобы за краем не мелькал фон окна
-      return [Math.round(b.left), Math.round(b.top), Math.round(b.width) - (radius ? 1 : 0), Math.round(b.height) - (radius ? 1 : 0), radius ? radius + 1 : 0];
-    };
-    parts = [...(chromeShape()?.parts || [rect(el.chrome)]), rect(el.hub, 18)];
+  // вырез чуть внутри скругления, чтобы за краем не мелькал фон окна
+  const cut = (x, y, w, hgt, radius = 0) => [Math.round(x), Math.round(y), Math.round(w) - (radius ? 1 : 0), Math.round(hgt) - (radius ? 1 : 0), radius ? radius + 1 : 0];
+  const rect = (node, radius = 0) => { const b = node.getBoundingClientRect(); return cut(b.left, b.top, b.width, b.height, radius); };
+  const hubOpen = hubSection && layerKind === 'hub' && !menuKind && el.layer.classList.contains('open');
+  // меню (три точки, меню вкладки…) — по его настоящему месту, без анимации появления (scale)
+  const menuOpen = menuKind && layerKind === 'menu' && el.menu.classList.contains('open') && !el.menu.classList.contains('closing');
+  if (hubOpen || menuOpen) {
+    parts = [...(chromeShape()?.parts || [rect(el.chrome)])];
+    if (hubOpen) parts.push(rect(el.hub, 18));
+    if (menuOpen) parts.push(cut(el.menu.offsetLeft, el.menu.offsetTop, el.menu.offsetWidth, el.menu.offsetHeight, parseFloat(getComputedStyle(el.menu).borderTopLeftRadius) || 0));
     const note = $('#toast');
     if (note.classList.contains('show')) parts.push(rect(note));
   }
@@ -2308,6 +2314,8 @@ el.hub.addEventListener('animationend', reportHubShape);
 addEventListener('resize', () => requestAnimationFrame(reportHubShape));
 new MutationObserver(reportHubShape).observe($('#toast'), { attributes: true, attributeFilter: ['class'] });
 new MutationObserver(reportHubShape).observe(el.menu, { attributes: true, attributeFilter: ['class'] });
+// содержимое меню меняется (подменю, окошко расширения) — вырез следует за его размером
+new ResizeObserver(() => reportHubShape()).observe(el.menu);
 
 function setHistory(items) {
   historyItems = items;

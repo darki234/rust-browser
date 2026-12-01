@@ -1936,16 +1936,26 @@ body.glass .setcats { background: transparent; backdrop-filter: blur(16px); }
 .splash-picks { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 14px; }
 
 /* ---------- виджеты новой вкладки ---------- */
+/* колонка у левого края: часы, поиск и плитки остаются по центру, как без виджетов */
 #widgets {
-  width: min(760px, 100%);
-  margin-top: 26px;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  grid-auto-flow: row dense;
+  position: absolute;
+  z-index: 2;
+  top: 20px;
+  left: 20px;
+  bottom: 20px;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  position: relative;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
-#widgets.empty { display: flex; justify-content: center; }
+body.glass.start #widgets { top: calc(var(--bar-h) + 20px); left: calc(var(--side-w, 0px) + 20px); }
+#widgets .widget { flex: none; }
+/* центр страницы сдвигается вправо ровно на колонку — часы и поиск не заходят под виджеты */
+body.start:has(#widgets .widget) .start-inner { padding-left: 340px; }
+body.glass.start:has(#widgets .widget) .start-inner { padding-left: calc(var(--side-w, 0px) + 340px); }
+#widgets .wsize { display: none; }
 .widget {
   display: flex;
   flex-direction: column;
@@ -1959,7 +1969,6 @@ body.glass .setcats { background: transparent; backdrop-filter: blur(16px); }
   text-align: left;
   animation: s-show .25s var(--ease) backwards;
 }
-.widget.wide { grid-column: span 2; }
 .widget.dragging { opacity: .4; }
 body.wall-contrast .widget { background: color-mix(in srgb, var(--surface) 88%, transparent); }
 .whead { display: flex; align-items: center; gap: 2px; min-height: 26px; cursor: grab; }
@@ -1981,15 +1990,14 @@ body.wall-contrast .widget { background: color-mix(in srgb, var(--surface) 88%, 
   transition: background .15s, color .15s, border-color .15s;
 }
 .wadd:hover { background: var(--hover); color: var(--text); border-color: var(--press); }
-#widgets:not(.empty) .wadd { min-height: 150px; }
+.wadd { flex: none; align-self: flex-start; }
 .wpicker {
-  position: absolute; z-index: 5; bottom: 0; right: 0;
+  flex: none; align-self: flex-start;
   display: grid; padding: 6px; min-width: 200px;
   border: 1px solid var(--border); border-radius: 14px;
   background: var(--surface); box-shadow: var(--shadow);
   animation: s-show .15s ease-out;
 }
-#widgets.empty .wpicker { right: auto; left: 50%; transform: translateX(-50%); top: 50px; bottom: auto; }
 .wpicker button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border: 0; border-radius: 9px; background: none; color: var(--text); font: inherit; text-align: left; }
 .wpicker button:hover { background: var(--hover); }
 
@@ -2044,7 +2052,12 @@ body.wall-contrast .widget { background: color-mix(in srgb, var(--surface) 88%, 
 .wpresets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .wpresets .setcat { height: 28px; padding: 0 10px; font-size: 12.5px; }
 body.nt-minimal #widgets { display: none; }
-@media (max-width: 560px) { .widget.wide { grid-column: auto; } }
+/* окно узкое — колонке слева нет места: виджеты под плитками, по центру */
+@media (max-width: 1200px) {
+  body.start:has(#widgets .widget) .start-inner, body.glass.start:has(#widgets .widget) .start-inner { padding-left: 24px; }
+  #widgets { position: static; width: min(760px, calc(100% - 48px)); margin: 0 auto 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); overflow: visible; }
+  body.start #start:has(#widgets .widget) { overflow-y: auto; }
+}
 
 /* ---------- пароли ---------- */
 #pwkey { display: none; color: var(--muted); }
