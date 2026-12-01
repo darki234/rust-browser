@@ -1,4 +1,4 @@
-// Сквозные проверки Rust Browser через отладочный порт WebView2.
+// Сквозные проверки Alloy через отладочный порт WebView2.
 // Запускается из run-e2e.ps1, который поднимает тестовую копию браузера.
 // node e2e.mjs <порт> <file-URL тестовой страницы> <путь к exe>
 import { spawn } from 'node:child_process';
@@ -45,7 +45,7 @@ async function connect(pick) {
   return { ws, call, evaluate, on: (fn) => listeners.push(fn), close: () => ws.close() };
 }
 
-const isUi = (t) => t.url.startsWith('about:') && t.title === 'Rust Browser';
+const isUi = (t) => t.url.startsWith('about:') && t.title === 'Alloy';
 
 async function waitFor(fn, timeout = 8000, step = 150) {
   const start = Date.now();

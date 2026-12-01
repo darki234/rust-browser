@@ -472,8 +472,8 @@ private fun SettingsList(b: Browser, p: Palette, activity: MainActivity) {
         }
         item {
             Card(p, "Браузер") {
-                Action(if (activity.isDefaultBrowser()) "Rust Browser — браузер по умолчанию ✓" else "Сделать браузером по умолчанию", p) { activity.requestDefaultBrowser() }
-                Text("Rust Browser ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName} · Android WebView", color = p.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                Action(if (activity.isDefaultBrowser()) "Alloy — браузер по умолчанию ✓" else "Сделать браузером по умолчанию", p) { activity.requestDefaultBrowser() }
+                Text("Alloy ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName} · Android WebView", color = p.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             }
         }
     }
@@ -557,7 +557,7 @@ private fun AccountCard(activity: MainActivity, p: Palette) {
     var paste by remember { mutableStateOf(false) }
     Card(p, "Синхронизация") {
         if (acc == null) {
-            Text("Закладки, история, пароли и отправка вкладок — общие с Rust Browser на компьютере. Подключение один раз по QR-коду, без аккаунтов и паролей. Дома данные идут напрямую по Wi‑Fi, вне дома — через ваш диск. Всё зашифровано.",
+            Text("Закладки, история, пароли и отправка вкладок — общие с Alloy на компьютере. Подключение один раз по QR-коду, без аккаунтов и паролей. Дома данные идут напрямую по Wi‑Fi, вне дома — через ваш диск. Всё зашифровано.",
                 color = p.muted, fontSize = 13.sp)
             Text("На компьютере: Параметры → Синхронизация → «Включить синхронизацию».", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
             sync.error?.let { Text(it, color = Color(0xFFE5484D), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }

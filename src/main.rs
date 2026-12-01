@@ -45,7 +45,7 @@ use wry::{
 use platform::{Hotkey, KeyState};
 use store::{Session, SessionTab, Store};
 
-const APP_NAME: &str = "Rust Browser";
+const APP_NAME: &str = "Alloy";
 /// Высота панели до того, как интерфейс сообщит настоящую.
 const DEFAULT_CHROME: f64 = 86.0;
 /// Минимальный промежуток между обновлениями интерфейса. На страницах с рекламой
@@ -3196,7 +3196,7 @@ impl App {
             "install" => {
                 match installer::install() {
                     Ok(path) => {
-                        let _ = self.ui.evaluate_script("ui.toast('Установлено: Rust Browser есть в «Пуске» и на рабочем столе. Запускаю установленную копию')");
+                        let _ = self.ui.evaluate_script("ui.toast('Установлено: Alloy есть в «Пуске» и на рабочем столе. Запускаю установленную копию')");
                         // переезжаем в установленную копию
                         self.save_session();
                         self.store.save_all();
@@ -3225,7 +3225,7 @@ impl App {
                 self.dirty = true;
             }
             "pick_update_source" => {
-                if let Some(path) = platform::pick_file(self.window.hwnd(), "Сборка Rust Browser", "*.exe") {
+                if let Some(path) = platform::pick_file(self.window.hwnd(), "Сборка Alloy", "*.exe") {
                     self.store.settings.update_source = path;
                     self.store.save_settings();
                     self.dirty = true;
@@ -3378,7 +3378,7 @@ impl App {
                             return;
                         }
                         let proxy = self.proxy.clone();
-                        passwords::verify(self.window.hwnd(), "Rust Browser: подтвердите, что это вы, чтобы подставить карту", move |verdict| {
+                        passwords::verify(self.window.hwnd(), "Alloy: подтвердите, что это вы, чтобы подставить карту", move |verdict| {
                             let _ = proxy.send_event(UserEvent::CardVerified(index, origin, verdict));
                         });
                     }
@@ -4556,7 +4556,7 @@ impl App {
         let proxy = self.proxy.clone();
         passwords::verify(
             self.window.hwnd(),
-            "Rust Browser: подтвердите, что это вы, чтобы увидеть пароль",
+            "Alloy: подтвердите, что это вы, чтобы увидеть пароль",
             move |verdict| {
                 let _ = proxy.send_event(UserEvent::Verified(index, copy, verdict));
             },

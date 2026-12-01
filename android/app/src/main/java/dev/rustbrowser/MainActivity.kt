@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
         scanned = done
         val options = com.journeyapps.barcodescanner.ScanOptions()
             .setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
-            .setPrompt("Наведите камеру на QR-код в параметрах Rust Browser на компьютере")
+            .setPrompt("Наведите камеру на QR-код в параметрах Alloy на компьютере")
             .setBeepEnabled(false)
             .setOrientationLocked(false)
         qrScanner.launch(options)
@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
         val keyguard = getSystemService(android.app.KeyguardManager::class.java)
         if (!keyguard.isDeviceSecure || System.currentTimeMillis() - authed < 60_000) return then()
         @Suppress("DEPRECATION")
-        val intent = keyguard.createConfirmDeviceCredentialIntent("Пароли Rust Browser", "Подтвердите, что это вы") ?: return then()
+        val intent = keyguard.createConfirmDeviceCredentialIntent("Пароли Alloy", "Подтвердите, что это вы") ?: return then()
         afterAuth = then
         authLauncher.launch(intent)
     }

@@ -468,7 +468,7 @@ pub const STORE_SCRIPT: &str = r#"(() => {
     if (!match) { button?.remove(); button = null; return; }
     if (button?.isConnected) return;
     button = document.createElement('button');
-    button.textContent = 'Установить в Rust Browser';
+    button.textContent = 'Установить в Alloy';
     button.style.cssText = 'position:fixed;z-index:2147483647;right:24px;bottom:24px;padding:14px 22px;border:0;border-radius:24px;' +
       'background:linear-gradient(135deg,#6d7cff,#a855f7);color:#fff;font:600 15px "Segoe UI",sans-serif;cursor:pointer;' +
       'box-shadow:0 10px 30px rgba(90,70,220,.45);transition:transform .2s';

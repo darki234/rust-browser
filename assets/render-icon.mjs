@@ -9,7 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const port = process.argv[2] || 9333;
 const svg = readFileSync(join(here, 'icon.svg'), 'utf8');
 const targets = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter((t) => t.type === 'page');
-const target = targets.find((t) => t.title === 'Rust Browser') || targets[0];
+const target = targets.find((t) => t.title === 'Alloy') || targets[0];
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((r) => { ws.onopen = r; });
 let id = 0;

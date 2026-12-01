@@ -37,7 +37,7 @@ use windows::{
 const APP_KEY: &str = r"Software\Clients\StartMenuInternet\RustBrowser";
 const URL_PROGID: &str = "RustBrowserURL";
 const HTML_PROGID: &str = "RustBrowserHTML";
-const DISPLAY_NAME: &str = "Rust Browser";
+const DISPLAY_NAME: &str = "Alloy";
 
 // ---------- один экземпляр ----------
 
@@ -303,7 +303,7 @@ pub fn register() -> bool {
     let mut ok = true;
     for progid in [URL_PROGID, HTML_PROGID] {
         let base = format!(r"Software\Classes\{progid}");
-        let title = if progid == URL_PROGID { "Ссылка Rust Browser" } else { "Документ Rust Browser" };
+        let title = if progid == URL_PROGID { "Ссылка Alloy" } else { "Документ Alloy" };
         ok &= set_value(&base, None, title);
         ok &= set_value(&format!(r"{base}\DefaultIcon"), None, &icon);
         ok &= set_value(&format!(r"{base}\shell\open\command"), None, &open);

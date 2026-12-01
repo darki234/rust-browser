@@ -33,7 +33,7 @@ class SyncManager(private val context: Context, private val store: Store, privat
 
     /** Вход в связку по коду из QR. */
     fun pair(code: String): Boolean {
-        val pair = PairCode.parse(code) ?: run { error = "Это не код Rust Browser — откройте на компьютере Параметры → Синхронизация"; return false }
+        val pair = PairCode.parse(code) ?: run { error = "Это не код Alloy — откройте на компьютере Параметры → Синхронизация"; return false }
         val (sealed, iv) = Keystore.seal(pair.key)
         val dav = pair.dav?.let { (url, user, pass) ->
             val (sp, si) = Keystore.seal(pass.toByteArray(Charsets.UTF_8))

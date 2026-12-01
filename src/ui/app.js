@@ -228,7 +228,7 @@ const el = {
 };
 
 document.body.classList.toggle('inprivate', BOOT.inprivate);
-$('#hubfoot').textContent = `Rust Browser ${BOOT.version}` + (BOOT.engine ? ` · WebView2 ${BOOT.engine}` : '');
+$('#hubfoot').textContent = `Alloy ${BOOT.version}` + (BOOT.engine ? ` · WebView2 ${BOOT.engine}` : '');
 
 // ---------- оформление: цвет, анимации, виды панели и новой вкладки ----------
 
@@ -2197,13 +2197,13 @@ function defaultBrowserSetting() {
     class: 'text-btn primary',
     onclick: () => {
       send('make_default');
-      toast('В Параметрах Windows выберите Rust Browser для ссылок');
+      toast('В Параметрах Windows выберите Alloy для ссылок');
     },
   }, 'Сделать основным');
   settingsUpdaters.push(() => { button.style.display = S.isDefault ? 'none' : ''; });
   return setting('Браузер по умолчанию',
     () => S.isDefault
-      ? 'Ссылки из других программ открываются в Rust Browser'
+      ? 'Ссылки из других программ открываются в Alloy'
       : 'Сейчас ссылки из Telegram и других программ открывает другой браузер',
     button);
 }
@@ -2853,7 +2853,7 @@ function extensionsCards() {
   return [
     h('div', { class: 'card' }, h('h2', {}, 'Установленные расширения'), list),
     h('div', { class: 'card' }, h('h2', {}, 'Добавить'),
-      setting('Chrome Web Store', 'Откройте страницу расширения в магазине и нажмите «Установить в Rust Browser» внизу справа. Пакет проверяется по подписи магазина',
+      setting('Chrome Web Store', 'Откройте страницу расширения в магазине и нажмите «Установить в Alloy» внизу справа. Пакет проверяется по подписи магазина',
         h('button', { class: 'text-btn primary', onclick: () => { send('open', { url: STORE_URL, newTab: true }); closeHub(); } }, 'Открыть магазин')),
       h('div', { class: 'ext-warn' }, icon('alert', 14),
         'Поддерживаются расширения нового формата (Manifest V3), старые (MV2) не устанавливаются')),
@@ -2961,7 +2961,7 @@ function accountCards() {
       h('div', { class: 'sync-pair' }, qr,
         h('div', { class: 'sync-steps' },
           h('ol', {},
-            h('li', {}, 'Откройте Rust Browser на телефоне'),
+            h('li', {}, 'Откройте Alloy на телефоне'),
             h('li', {}, 'Меню → Синхронизация → «Сканировать QR-код»'),
             h('li', {}, 'Наведите камеру на этот код')),
           h('div', { class: 'ext-hint' }, 'Код — это ключ к вашим данным: не показывайте его посторонним. Другой компьютер подключается тем же кодом, вставленным в его параметры'),
@@ -3352,7 +3352,7 @@ function installCard() {
     github.style.display = S.settings.updateSource ? '' : 'none';
   });
   return h('div', { class: 'card' }, h('h2', {}, 'Установка и обновления'),
-    h('div', { class: 'set' }, h('div', { class: 'label' }, 'Rust Browser', status), h('div', { class: 'controls' }, installBtn)),
+    h('div', { class: 'set' }, h('div', { class: 'label' }, 'Alloy', status), h('div', { class: 'controls' }, installBtn)),
     ready,
     setting('Обновляться автоматически', 'Раз в час браузер проверяет источник и сам ставит новую версию — без закрытия, она начнёт работать со следующего запуска',
       toggle(() => S.settings.autoUpdate, (value) => set('auto_update', value))),
@@ -3722,7 +3722,7 @@ function playSplash(kind, preview = false) {
   const info = SPLASHES[kind];
   if (!info) { if (!preview) send('splash_done'); return; }
   box.className = 'show s-' + kind;
-  const title = h('div', { class: 'stitle' }, ...[...'Rust Browser'].map((ch, i) =>
+  const title = h('div', { class: 'stitle' }, ...[...'Alloy'].map((ch, i) =>
     h('span', { style: `--i:${i}` }, ch === ' ' ? ' ' : ch)));
   box.replaceChildren(
     h('div', { class: 'sbg' }, h('i'), h('i'), h('i')),

@@ -6,7 +6,9 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
-#define AppName "Rust Browser"
+#define AppName "Alloy"
+; папка установки прежняя — в неё же ставит обновление из самого браузера
+#define AppDir "Rust Browser"
 #define AppExe "Rust Browser.exe"
 #define Root ".."
 
@@ -15,12 +17,12 @@ AppId={{5A770DC9-4AC1-401E-9D7E-397678573F84}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=Rust Browser
+AppPublisher=Alloy
 AppPublisherURL=https://github.com/darki234/rust-browser
 AppSupportURL=https://github.com/darki234/rust-browser/issues
 AppUpdatesURL=https://github.com/darki234/rust-browser/releases
 VersionInfoVersion={#AppVersion}
-DefaultDirName={localappdata}\Programs\{#AppName}
+DefaultDirName={localappdata}\Programs\{#AppDir}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=lowest
@@ -49,12 +51,17 @@ Name: "desktopicon"; Description: "Ярлык на рабочем столе"
 [Files]
 Source: "{#Root}\target\release\rust-browser.exe"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
 
+[InstallDelete]
+; ярлыки со старым названием браузера
+Type: files; Name: "{userprograms}\Rust Browser.lnk"
+Type: files; Name: "{userdesktop}\Rust Browser.lnk"
+
 [Icons]
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: startmenu
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Запустить Rust Browser"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "Запустить Alloy"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 ; если браузер делали основным — снять его регистрацию в Windows
@@ -91,7 +98,7 @@ end;
 procedure InitializeWizard;
 begin
   DownloadPage := CreateDownloadPage('Движок WebView2',
-    'Rust Browser работает на движке Microsoft Edge WebView2. Его нет на этом компьютере — скачиваем у Microsoft.', nil);
+    'Alloy работает на движке Microsoft Edge WebView2. Его нет на этом компьютере — скачиваем у Microsoft.', nil);
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;

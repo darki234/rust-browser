@@ -16,6 +16,9 @@ use std::{
 };
 
 pub const EXE_NAME: &str = "Rust Browser.exe";
+/// Ярлыки в «Пуске» и на рабочем столе; старое имя — до переименования в Alloy.
+const LINK: &str = "Alloy.lnk";
+const OLD_LINK: &str = "Rust Browser.lnk";
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\RustBrowser";
 
 pub fn install_dir() -> PathBuf {
@@ -51,21 +54,27 @@ pub fn install() -> Result<PathBuf, String> {
     if !same_path(&source, &target) {
         replace_exe(&source, &target)?;
     }
-    let start_menu = std::env::var_os("APPDATA")
+    let programs = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_default()
-        .join(r"Microsoft\Windows\Start Menu\Programs\Rust Browser.lnk");
-    shortcut(&start_menu, &target)?;
+        .join(r"Microsoft\Windows\Start Menu\Programs");
+    // браузер переименован: ярлыки со старым именем заменяются новыми
+    let _ = fs::remove_file(programs.join(OLD_LINK));
+    shortcut(&programs.join(LINK), &target)?;
     if let Some(desktop) = desktop_dir() {
-        shortcut(&desktop.join("Rust Browser.lnk"), &target)?;
+        let old = desktop.join(OLD_LINK);
+        if link_target(&old).is_some_and(|t| t.starts_with(install_dir())) {
+            let _ = fs::remove_file(old);
+        }
+        shortcut(&desktop.join(LINK), &target)?;
     }
     let exe = target.to_string_lossy().to_string();
     let size_kb = fs::metadata(&target).map(|m| m.len() / 1024).unwrap_or(0) as u32;
     let values = [
-        ("DisplayName", "Rust Browser".to_string()),
+        ("DisplayName", "Alloy".to_string()),
         ("DisplayIcon", format!("{exe},0")),
         ("DisplayVersion", env!("CARGO_PKG_VERSION").to_string()),
-        ("Publisher", "Rust Browser".to_string()),
+        ("Publisher", "Alloy".to_string()),
         ("InstallLocation", dir.to_string_lossy().to_string()),
         ("UninstallString", format!("\"{exe}\" --uninstall")),
     ];
@@ -82,16 +91,18 @@ pub fn install() -> Result<PathBuf, String> {
 /// отдельная команда после выхода (работающий exe удалить нельзя). Данные пользователя
 /// (%APPDATA%\RustBrowser) остаются.
 pub fn uninstall() {
-    let start_menu = std::env::var_os("APPDATA")
+    let programs = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_default()
-        .join(r"Microsoft\Windows\Start Menu\Programs\Rust Browser.lnk");
-    let _ = fs::remove_file(start_menu);
-    if let Some(desktop) = desktop_dir() {
-        let link = desktop.join("Rust Browser.lnk");
-        // ярлык на рабочем столе убираем, только если он ведёт в папку установки
-        if link_target(&link).is_some_and(|t| t.starts_with(install_dir())) {
-            let _ = fs::remove_file(link);
+        .join(r"Microsoft\Windows\Start Menu\Programs");
+    for name in [LINK, OLD_LINK] {
+        let _ = fs::remove_file(programs.join(name));
+        if let Some(desktop) = desktop_dir() {
+            let link = desktop.join(name);
+            // ярлык на рабочем столе убираем, только если он ведёт в папку установки
+            if link_target(&link).is_some_and(|t| t.starts_with(install_dir())) {
+                let _ = fs::remove_file(link);
+            }
         }
     }
     crate::system::delete_key(UNINSTALL_KEY);
@@ -242,7 +253,7 @@ pub fn apply_update(source: &Path) -> Result<(), String> {
     let bytes = fs::read(source).map_err(|e| e.to_string())?;
     let marker: Vec<u8> = "RustBrowser".bytes().collect();
     if bytes.len() < 1_000_000 || !bytes.starts_with(b"MZ") || !bytes.windows(marker.len()).any(|w| w == marker.as_slice()) {
-        return Err("это не сборка Rust Browser".into());
+        return Err("это не сборка Alloy".into());
     }
     replace_exe(source, &exe)
 
@@ -270,7 +281,7 @@ fn shortcut(link: &Path, target: &Path) -> Result<(), String> {
             let _ = shell.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()));
         }
         let _ = shell.SetIconLocation(&HSTRING::from(target.as_os_str()), 0);
-        let _ = shell.SetDescription(&HSTRING::from("Rust Browser — быстрый браузер"));
+        let _ = shell.SetDescription(&HSTRING::from("Alloy — быстрый браузер"));
         if let Some(dir) = link.parent() {
             let _ = fs::create_dir_all(dir);
         }
