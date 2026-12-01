@@ -633,6 +633,87 @@ function updateTab(node, tab) {
   }
 }
 
+/** Плашку группы можно тянуть: переезжает вся группа целиком. Простой щелчок — свернуть. */
+function startGroupDrag(event, gid, chip) {
+  if (event.button !== 0) return;
+  const vert = vertical();
+  const pos = (e) => (vert ? e.clientY : e.clientX);
+  const move = vert ? 'translateY' : 'translateX';
+  // единицы перестановки: плашка со своими вкладками или одна вкладка
+  const chipGroup = new Map([...groupChips].map(([g, node]) => [node, g]));
+  const tabByNode = new Map([...tabEls].map(([id, node]) => [node, S.tabs.find((t) => t.id === id)]));
+  const units = [];
+  for (const node of el.tabs.children) {
+    if (chipGroup.has(node)) { units.push({ group: chipGroup.get(node), nodes: [node], count: 0, pinned: false }); continue; }
+    const tab = tabByNode.get(node);
+    if (!tab || node.classList.contains('leave')) continue;
+    const last = units[units.length - 1];
+    if (tab.group && last && last.group === tab.group) { last.nodes.push(node); last.count++; continue; }
+    units.push({ group: 0, nodes: [node], count: 1, pinned: !!tab.pinned });
+  }
+  for (const u of units) {
+    const rects = u.nodes.map((n) => n.getBoundingClientRect()).filter((r) => r.width || r.height);
+    u.start = Math.min(...rects.map((r) => (vert ? r.top : r.left)));
+    u.end = Math.max(...rects.map((r) => (vert ? r.bottom : r.right)));
+  }
+  const from = units.findIndex((u) => u.group === gid);
+  if (from < 0) return;
+  const dragged = units[from];
+  const firstFree = units.findIndex((u) => !u.pinned);
+  const span = dragged.end - dragged.start + 4;
+  const startPos = pos(event);
+  let dragging = false;
+  let target = from;
+  try { chip.setPointerCapture(event.pointerId); } catch (e) { /* указатель уже отпущен */ }
+
+  const onMove = (ev) => {
+    const dx = pos(ev) - startPos;
+    if (!dragging && Math.abs(dx) < 6) return;
+    if (!dragging) {
+      dragging = true;
+      dragged.nodes.forEach((n) => n.classList.add('dragging'));
+      units.forEach((u) => u !== dragged && u.nodes.forEach((n) => n.classList.add('shifting')));
+    }
+    const min = units[firstFree].start - dragged.start;
+    const max = units[units.length - 1].end - dragged.end;
+    const shift = Math.max(min, Math.min(max, dx));
+    dragged.nodes.forEach((n) => { n.style.transform = `${move}(${shift}px)`; });
+    // группа шире вкладки — место ищем по её переднему краю, а не по центру
+    const lead = shift > 0 ? dragged.end + shift : dragged.start + shift;
+    target = from;
+    units.forEach((u, i) => {
+      if (u.pinned) return;
+      const middle = (u.start + u.end) / 2;
+      if (i < from && lead <= middle + 1) target = Math.min(target, i);
+      if (i > from && lead >= middle - 1) target = Math.max(target, i);
+    });
+    units.forEach((u, i) => {
+      if (u === dragged) return;
+      let offset = 0;
+      if (from < i && i <= target) offset = -span;
+      else if (target <= i && i < from) offset = span;
+      u.nodes.forEach((n) => { n.style.transform = offset ? `${move}(${offset}px)` : ''; });
+    });
+  };
+  const onUp = () => {
+    chip.removeEventListener('pointermove', onMove);
+    chip.removeEventListener('pointerup', onUp);
+    chip.removeEventListener('pointercancel', onUp);
+    if (!dragging) {
+      send('group_edit', { group: gid, collapsed: !groupOf(gid)?.collapsed });
+      return;
+    }
+    units.forEach((u) => u.nodes.forEach((n) => { n.classList.remove('dragging', 'shifting'); n.style.transform = ''; }));
+    if (target === from) return;
+    // место среди остальных вкладок: сколько их окажется перед группой
+    const before = units.filter((u, i) => u !== dragged && (target > from ? i <= target : i < target));
+    send('move_group', { group: gid, index: before.reduce((sum, u) => sum + u.count, 0) });
+  };
+  chip.addEventListener('pointermove', onMove);
+  chip.addEventListener('pointerup', onUp);
+  chip.addEventListener('pointercancel', onUp);
+}
+
 /** Нажатие активирует вкладку, а протягивание переставляет её среди соседей. */
 function startTabDrag(event, id, node) {
   if (event.button !== 0 || event.target.closest('.tab-btn')) return;
@@ -1865,6 +1946,7 @@ async function openHub(section) {
 function closeHub(instant = false) {
   if (!hubSection) return;
   hubSection = null;
+  reportHubShape();
   el.hubbtn.classList.remove('on');
   if (instant) {
     el.layer.classList.remove('hub', 'closing');
@@ -1874,6 +1956,31 @@ function closeHub(instant = false) {
   // затемнение гаснет 0,2 с — слой убираем, когда оно погасло, а не на середине
   releaseLayer(210);
 }
+
+// Пока открыта библиотека (загрузки, параметры…), окно интерфейса вырезано по ней и по панелям:
+// вокруг видна живая страница, а не её снимок — видео продолжает идти. Меню поверх — снова на всё окно.
+let hubShapeKey = '';
+function reportHubShape() {
+  let parts = null;
+  if (hubSection && layerKind === 'hub' && !menuKind && el.layer.classList.contains('open')) {
+    const rect = (node, radius = 0) => {
+      const b = node.getBoundingClientRect();
+      // вырез чуть внутри скругления, чтобы за краем не мелькал фон окна
+      return [Math.round(b.left), Math.round(b.top), Math.round(b.width) - (radius ? 1 : 0), Math.round(b.height) - (radius ? 1 : 0), radius ? radius + 1 : 0];
+    };
+    parts = [...(chromeShape()?.parts || [rect(el.chrome)]), rect(el.hub, 18)];
+    const note = $('#toast');
+    if (note.classList.contains('show')) parts.push(rect(note));
+  }
+  const key = JSON.stringify(parts);
+  if (key === hubShapeKey) return;
+  hubShapeKey = key;
+  send('hub_shape', { parts });
+}
+el.hub.addEventListener('animationend', reportHubShape);
+addEventListener('resize', () => requestAnimationFrame(reportHubShape));
+new MutationObserver(reportHubShape).observe($('#toast'), { attributes: true, attributeFilter: ['class'] });
+new MutationObserver(reportHubShape).observe(el.menu, { attributes: true, attributeFilter: ['class'] });
 
 function setHistory(items) {
   historyItems = items;
@@ -3249,7 +3356,7 @@ function renderGroups() {
     if (!chip) {
       chip = h('button', { class: 'gchip' });
       const gid = group.id;
-      chip.addEventListener('click', () => send('group_edit', { group: gid, collapsed: !groupOf(gid)?.collapsed }));
+      chip.addEventListener('pointerdown', (event) => startGroupDrag(event, gid, chip));
       chip.addEventListener('contextmenu', (event) => { event.preventDefault(); openGroupMenu(gid, chip); });
       groupChips.set(group.id, chip);
     }
@@ -3258,7 +3365,7 @@ function renderGroups() {
     const count = S.tabs.filter((t) => t.group === group.id).length;
     chip.textContent = group.name || (group.collapsed ? String(count) : '');
     chip.classList.toggle('empty', !chip.textContent);
-    chip.title = (group.name || 'Группа') + ` · вкладок: ${count}\nЩелчок — свернуть или развернуть, правая кнопка — меню`;
+    chip.title = (group.name || 'Группа') + ` · вкладок: ${count}\nЩелчок — свернуть или развернуть, перетаскивание — переставить группу, правая кнопка — меню`;
     const firstNode = tabEls.get(first.id);
     if (firstNode && chip.nextSibling !== firstNode) el.tabs.insertBefore(chip, firstNode);
   }

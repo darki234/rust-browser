@@ -485,6 +485,8 @@ struct App {
     /// «Остров» поверх страницы: страница начинается с этой высоты (под вкладками),
     /// а интерфейс виден только в этих местах (x, y, ширина, высота, радиус — в CSS-пикселях).
     chrome_float: Option<(f64, Vec<[f64; 5]>)>,
+    /// Открыта библиотека: окно интерфейса вырезано по ней и по панелям, вокруг — живая страница.
+    hub_shape: Option<Vec<[f64; 5]>>,
     /// Размер показанного уведомления (ширина, высота) — окно интерфейса его не обрежет.
     toast: Option<(f64, f64)>,
     /// Боковая панель справа (создаётся при первом открытии).
@@ -685,6 +687,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         chrome_height: DEFAULT_CHROME,
         chrome_side: 0.0,
         chrome_float: None,
+        hub_shape: None,
         toast: None,
         panel: None,
         panel_apps: HashMap::new(),
@@ -1234,7 +1237,9 @@ impl App {
             && !self.splash
             && !self.is_fullscreen()
             && side == 0.0;
+        let hub = self.hub_shape.clone().filter(|_| self.overlay == Overlay::Full && !self.splash && !self.is_fullscreen());
         let mut parts: Option<Vec<[f64; 5]>> = match (&self.chrome_float, floating) {
+            _ if hub.is_some() => hub,
             (Some((_, parts)), true) => Some(parts.clone()),
             _ if whole => None,
             _ => Some(vec![[bx, by, bw, bh, 0.0]]),
@@ -1740,6 +1745,29 @@ impl App {
         self.session_dirty = true;
     }
 
+    /// Перенос всей группы: её вкладки встают подряд перед `to`-й из остальных вкладок
+    /// (чужую группу не разрывают — встают после неё).
+    fn move_group(&mut self, group: u32, to: usize) {
+        if group == 0 {
+            return;
+        }
+        let (moved, rest): (Vec<Tab>, Vec<Tab>) = std::mem::take(&mut self.tabs).into_iter().partition(|t| t.group == group && !t.pinned);
+        self.tabs = rest;
+        if moved.is_empty() {
+            return;
+        }
+        let pinned = self.pinned_count();
+        let mut to = to.clamp(pinned, self.tabs.len());
+        while to > pinned && to < self.tabs.len() && self.tabs[to].group != 0 && self.tabs[to - 1].group == self.tabs[to].group {
+            to += 1;
+        }
+        let tail = self.tabs.split_off(to);
+        self.tabs.extend(moved);
+        self.tabs.extend(tail);
+        self.dirty = true;
+        self.session_dirty = true;
+    }
+
     fn toggle_pin(&mut self, id: u32) {
         let Some(index) = self.index_of(id) else { return };
         let mut tab = self.tabs.remove(index);
@@ -2032,6 +2060,10 @@ impl App {
                 }
             },
             UserEvent::PageFocused(id) => {
+                // щелчок по живой странице вокруг библиотеки закрывает её, как раньше по затемнению
+                if self.hub_shape.is_some() && self.overlay == Overlay::Full {
+                    let _ = self.ui.evaluate_script("closeHub()");
+                }
                 // щёлкнули во вторую половину разделённого экрана — адрес и кнопки теперь её
                 if id != self.active && self.visible_with(self.active).contains(&id) {
                     self.set_active(id);
@@ -3437,9 +3469,26 @@ impl App {
                 _ => {
                     self.overlay = Overlay::None;
                     self.overlay_pending = false;
+                    self.hub_shape = None;
                     self.layout();
                 }
             },
+            "hub_shape" => {
+                let parts: Option<Vec<[f64; 5]>> = message["parts"].as_array().map(|list| {
+                    list.iter()
+                        .filter_map(|p| {
+                            let v: Vec<f64> = p.as_array()?.iter().filter_map(Value::as_f64).collect();
+                            (v.len() == 5).then(|| [v[0], v[1], v[2], v[3], v[4]])
+                        })
+                        .take(10)
+                        .collect()
+                });
+                if parts != self.hub_shape {
+                    self.hub_shape = parts;
+                    self.layout();
+                }
+            }
+            "move_group" => self.move_group(number("group") as u32, number("index") as usize),
 
             // адресная строка
             "suggest" => {

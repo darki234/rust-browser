@@ -1068,7 +1068,8 @@ body.tiles-l #tiles { width: min(1000px, 100%); }
   transition: opacity .32s cubic-bezier(.25, .1, .25, 1);
   will-change: opacity;
 }
-#layer.hub #scrim { opacity: 1; }
+/* под библиотекой страница живая (окно интерфейса вырезано по ней) — затемнять нечего */
+#layer.hub #scrim { opacity: 0; }
 /* закрытие — быстрее, но до конца: слой убирается, когда фон уже светлый */
 #layer.closing #scrim { transition-duration: .2s; }
 
