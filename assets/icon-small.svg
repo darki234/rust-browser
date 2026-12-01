@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <!-- Гайка спереди — для маленьких значков (16–32 px), где вид сбоку читается хуже -->
   <g transform="translate(6,6) scale(5)">
-    <polygon points="50,2 92,26 92,74 50,98 8,74 8,26" fill="#f2672a"/>
+    <polygon points="50,2 92,26 92,74 50,98 8,74 8,26" fill="#3aa58a"/>
     <circle cx="50" cy="50" r="22" fill="#1d1d22"/>
   </g>
 </svg>

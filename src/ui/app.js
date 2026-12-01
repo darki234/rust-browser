@@ -3675,7 +3675,7 @@ el.url.addEventListener('blur', () => setTimeout(() => {
 
 // ---------- заставка запуска ----------
 
-const LOGO = `<svg class="logo" viewBox="0 0 512 512" aria-hidden="true"> <g class="sq"><g transform="translate(-14,-14) scale(5.4)"> <polygon points="10,38 30,55.3 30,79.3 10,62" fill="#d95a22"/> <polygon points="30,55.3 70,55.3 70,79.3 30,79.3" fill="#c24c1a"/> <polygon points="70,55.3 90,38 90,62 70,79.3" fill="#a8401a"/> <polygon points="90,38 70,55.3 30,55.3 10,38 30,20.7 70,20.7" fill="#f2672a"/> <ellipse cx="50" cy="38" rx="17" ry="8.5" fill="#1d1d22"/> <path d="M36 40 A17 8.5 0 0 0 64 40" fill="none" stroke="#5a2410" stroke-width="2"/> </g></g> </svg>`;
+const LOGO = `<svg class="logo" viewBox="0 0 512 512" aria-hidden="true"> <g class="sq"><g transform="translate(-14,-14) scale(5.4)"> <polygon points="10,38 30,55.3 30,79.3 10,62" fill="#2f8f77"/> <polygon points="30,55.3 70,55.3 70,79.3 30,79.3" fill="#287c67"/> <polygon points="70,55.3 90,38 90,62 70,79.3" fill="#1f6352"/> <polygon points="90,38 70,55.3 30,55.3 10,38 30,20.7 70,20.7" fill="#3aa58a"/> <ellipse cx="50" cy="38" rx="17" ry="8.5" fill="#1d1d22"/> <path d="M36 40 A17 8.5 0 0 0 64 40" fill="none" stroke="#174d40" stroke-width="2"/> </g></g> </svg>`;
 
 const SPLASHES = {
   compass: { name: 'Комета', ms: 1350 },
