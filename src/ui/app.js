@@ -44,6 +44,9 @@ const ICONS = {
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   open: '<path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  chart: '<path d="M4 19h16"/><path d="m5 15 4.5-4.5 3.5 3L19 7"/><path d="M15 7h4v4"/>',
+  shrink: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
   up: '<path d="m6 15 6-6 6 6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
@@ -929,10 +932,21 @@ const allTabsBtn = $('#alltabs');
 function updateAllTabsButton() {
   const overflow = tabsScroll() && el.tabs.scrollWidth > el.tabs.clientWidth + (el.tabs.classList.contains('overflow') ? -20 : 2);
   allTabsBtn.classList.toggle('show', overflow || menuKind === 'alltabs');
+  const was = el.tabs.classList.contains('overflow');
   el.tabs.classList.toggle('overflow', overflow);
   $('#titlebar').classList.toggle('overflow', overflow);
+  // полоса только что стала прокручиваться (или активная вкладка уехала за край) — показываем активную;
+  // раньше её «показывали» до включения прокрутки, и она оставалась за кнопкой «+»
+  const active = tabEls.get(S.active);
+  if (overflow && active) {
+    const strip = el.tabs.getBoundingClientRect(), r = active.getBoundingClientRect();
+    if (!was || r.right > strip.right - 44 || r.left < strip.left) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 }
 addEventListener('resize', updateAllTabsButton);
+// новые вкладки раскрываются анимацией — помещаются ли все, видно только когда она закончится
+el.tabs.addEventListener('transitionend', (event) => { if (event.propertyName.includes('width') || event.propertyName === 'flex-basis' || event.propertyName === 'max-width') updateAllTabsButton(); });
+el.tabs.addEventListener('animationend', () => updateAllTabsButton());
 allTabsBtn.addEventListener('click', () => (menuKind === 'alltabs' ? closeMenu() : openAllTabs()));
 
 function openAllTabs() {
@@ -1512,6 +1526,318 @@ function editTile(bookmark, index) {
   }).then(() => setTimeout(() => (bookmark ? title : url).focus(), 30));
 }
 
+// ---------- виджеты новой вкладки ----------
+// Список хранит Rust (widgets.json): вид, размер и содержимое. Интерфейс правит свою копию
+// и отправляет её целиком с небольшой задержкой — чтобы ввод в заметке не дёргал диск.
+
+const WIDGET_KINDS = {
+  weather: { name: 'Погода', icon: 'sun' },
+  note: { name: 'Заметка', icon: 'edit' },
+  todo: { name: 'Список дел', icon: 'check' },
+  calendar: { name: 'Календарь', icon: 'calendar' },
+  rates: { name: 'Курсы валют', icon: 'chart' },
+  timer: { name: 'Таймер', icon: 'clock' },
+};
+let widgets = null; // своя копия списка; null — ещё не пришёл от Rust
+let widgetAdd = null; // кнопка «+» в конце сетки
+let widgetsKey = ''; // что мы последний раз отправили
+let widgetsRust = ''; // что последний раз прислал Rust
+let widgetsLocalAt = 0; // когда мы последний раз меняли список сами
+let widgetsSaveTimer = 0;
+const widgetCache = new Map(); // ответы сети: погода и курсы, с временем получения
+const widgetNodes = new Map();
+
+function saveWidgets(now = false) {
+  widgetsKey = JSON.stringify(widgets);
+  widgetsLocalAt = Date.now();
+  clearTimeout(widgetsSaveTimer);
+  const push = () => send('widgets_set', { list: widgets });
+  if (now) push(); else widgetsSaveTimer = setTimeout(push, 500);
+}
+function widgetById(id) { return widgets.find((w) => w.id === id); }
+function patchWidget(id, patch, rerender = false) {
+  const w = widgetById(id);
+  if (!w) return;
+  Object.assign(w, patch);
+  saveWidgets();
+  if (rerender) renderWidget(w);
+}
+
+function renderWidgets() {
+  const box = $('#widgets');
+  const incoming = JSON.stringify(S.widgets || []);
+  // Rust прислал новый список, и это не эхо нашей же правки (другое окно) — берём его.
+  // Пока наша правка не дошла, в состоянии лежит старый список: его не трогаем.
+  // Своя правка ещё в пути (Rust мог прислать ответ на одну из прошлых) — чужое не берём пару секунд
+  const settled = Date.now() - widgetsLocalAt > 2500;
+  if (widgets === null || (settled && incoming !== widgetsRust && incoming !== widgetsKey && !box.contains(document.activeElement))) {
+    widgets = JSON.parse(incoming);
+    widgetsKey = incoming;
+    widgetNodes.clear();
+  }
+  widgetsRust = incoming;
+  const nodes = widgets.map((w) => widgetNodes.get(w.id) || renderWidget(w));
+  if (!widgetAdd) widgetAdd = h('button', { class: 'wadd', title: 'Добавить виджет', onclick: (event) => openWidgetPicker(event.currentTarget) });
+  widgetAdd.replaceChildren(icon('plus', 16), widgets.length ? '' : 'Виджет');
+  // состояние приходит часто — узлы переставляем, только если что-то изменилось, иначе ввод теряет фокус
+  const want = [...nodes, widgetAdd];
+  const have = [...box.children].filter((n) => !n.classList.contains('wpicker'));
+  if (want.length !== have.length || want.some((n, i) => n !== have[i])) box.replaceChildren(...want);
+  box.classList.toggle('empty', !widgets.length);
+}
+
+function openWidgetPicker(anchor) {
+  const picker = h('div', { class: 'wpicker' }, ...Object.entries(WIDGET_KINDS).map(([kind, info]) =>
+    h('button', { onclick: () => { picker.remove(); addWidget(kind); } }, icon(info.icon, 16), info.name)));
+  document.querySelectorAll('.wpicker').forEach((n) => n.remove());
+  anchor.after(picker);
+  const close = (event) => {
+    if (picker.contains(event.target)) return;
+    picker.remove();
+    removeEventListener('pointerdown', close, true);
+  };
+  setTimeout(() => addEventListener('pointerdown', close, true));
+}
+
+function addWidget(kind) {
+  const w = { id: Math.random().toString(36).slice(2, 10), kind, wide: kind === 'weather' || kind === 'todo' };
+  if (kind === 'note') w.text = '';
+  if (kind === 'todo') w.items = [];
+  if (kind === 'timer') w.minutes = 25;
+  widgets.push(w);
+  saveWidgets(true);
+  renderWidgets();
+  if (kind === 'weather') widgetNodes.get(w.id)?.querySelector('input')?.focus();
+}
+
+function removeWidget(id) {
+  widgets = widgets.filter((w) => w.id !== id);
+  widgetNodes.delete(id);
+  saveWidgets(true);
+  renderWidgets();
+}
+
+/** Рамка виджета: заголовок, кнопки размера и удаления; тянется за заголовок. */
+function widgetFrame(w, title, body, extra = []) {
+  const head = h('div', { class: 'whead' },
+    h('span', { class: 'wtitle' }, icon(WIDGET_KINDS[w.kind].icon, 14), title),
+    ...extra,
+    h('button', { class: 'wbtn', title: w.wide ? 'Сделать узким' : 'Сделать широким', onclick: () => { patchWidget(w.id, { wide: !w.wide }); saveWidgets(true); renderWidget(w); renderWidgets(); } }, icon(w.wide ? 'shrink' : 'expand', 14)),
+    h('button', { class: 'wbtn', title: 'Убрать виджет', onclick: () => removeWidget(w.id) }, icon('x', 14)));
+  const node = h('section', { class: 'widget w-' + w.kind + (w.wide ? ' wide' : ''), draggable: 'true' }, head, body);
+  node.dataset.id = w.id;
+  node.addEventListener('dragstart', (event) => {
+    if (event.target.closest('input, textarea')) { event.preventDefault(); return; }
+    node.classList.add('dragging');
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/rb-widget', w.id);
+  });
+  node.addEventListener('dragend', () => node.classList.remove('dragging'));
+  node.addEventListener('dragover', (event) => {
+    if (!event.dataTransfer.types.includes('text/rb-widget')) return;
+    event.preventDefault();
+    const dragged = $('#widgets .widget.dragging');
+    if (!dragged || dragged === node) return;
+    const r = node.getBoundingClientRect();
+    const after = event.clientX > r.left + r.width / 2;
+    node.parentNode.insertBefore(dragged, after ? node.nextSibling : node);
+  });
+  node.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const order = [...$('#widgets').querySelectorAll('.widget')].map((n) => n.dataset.id);
+    widgets.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    saveWidgets(true);
+  });
+  return node;
+}
+
+function renderWidget(w) {
+  const build = WIDGET_RENDER[w.kind];
+  if (!build) return h('div');
+  const node = build(w);
+  const old = widgetNodes.get(w.id);
+  widgetNodes.set(w.id, node);
+  if (old?.isConnected) old.replaceWith(node);
+  return node;
+}
+
+// ----- погода -----
+const WMO = [
+  [[0], 'Ясно'], [[1], 'Почти ясно'], [[2], 'Переменная облачность'], [[3], 'Пасмурно'], [[45, 48], 'Туман'],
+  [[51, 53, 55, 56, 57], 'Морось'], [[61, 63, 65, 66, 67], 'Дождь'], [[71, 73, 75, 77], 'Снег'],
+  [[80, 81, 82], 'Ливень'], [[85, 86], 'Снегопад'], [[95, 96, 99], 'Гроза'],
+];
+const wmoText = (code) => (WMO.find(([codes]) => codes.includes(code)) || [0, '—'])[1];
+// простые значки погоды — линии, как остальные значки браузера
+function weatherIcon(code, day = true, size = 30) {
+  const sun = '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>';
+  const moon = '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/>';
+  const cloud = '<path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 11.1 3.5 3.5 0 0 0 7 18Z"/>';
+  const rain = cloud + '<path d="M9 20.5l-.8 1.5M13 20.5l-.8 1.5M17 20.5l-.8 1.5"/>';
+  const snow = cloud + '<path d="M9 21h.01M13 21h.01M17 21h.01"/>';
+  const storm = cloud + '<path d="m12.5 18-2 3h3l-2 3"/>';
+  const fog = '<path d="M4 9h16M3 13h18M5 17h14"/>';
+  const part = '<path d="M8 6.5A4 4 0 0 1 14.6 8"/>' + cloud;
+  const shape = code === 0 || code === 1 ? (day ? sun : moon) : code === 2 ? part : code === 3 ? cloud
+    : code === 45 || code === 48 ? fog : code >= 95 ? storm : (code >= 71 && code <= 77) || code === 85 || code === 86 ? snow : rain;
+  const t = document.createElement('template');
+  t.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`;
+  return t.content.firstChild;
+}
+
+function fetchWidget(w, kind, maxAge) {
+  const key = kind === 'weather' ? 'weather|' + (w.city || '').toLowerCase() : kind;
+  const cached = widgetCache.get(key);
+  if (cached && (cached.pending || Date.now() - cached.at < maxAge)) return cached;
+  widgetCache.set(key, { ...(cached || {}), pending: true, at: cached?.at || 0 });
+  send('widget_fetch', { id: w.id, kind, city: w.city || '' });
+  return widgetCache.get(key);
+}
+function widgetData(reply) {
+  const w = widgets?.find((x) => x.id === reply.id);
+  const key = reply.kind === 'weather' ? 'weather|' + (w?.city || '').toLowerCase() : reply.kind;
+  widgetCache.set(key, { at: Date.now(), data: reply.data, error: reply.error, pending: false });
+  for (const x of widgets || []) if (x.kind === reply.kind) renderWidget(x);
+}
+
+function weatherWidget(w) {
+  if (!w.city || w.editing) {
+    const input = h('input', { class: 'field', placeholder: 'Город, например Москва', value: w.city || '', spellcheck: 'false' });
+    const save = () => { const city = input.value.trim(); if (city) patchWidget(w.id, { city, editing: false }, true); };
+    input.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Enter') save(); });
+    return widgetFrame(w, 'Погода', h('div', { class: 'wform' }, input, h('button', { class: 'text-btn primary', onclick: save }, 'Показать')));
+  }
+  const state = fetchWidget(w, 'weather', 30 * 60 * 1000);
+  const edit = h('button', { class: 'wbtn', title: 'Другой город', onclick: () => patchWidget(w.id, { editing: true }, true) }, icon('edit', 14));
+  if (!state.data) {
+    const text = state.error ? state.error : 'Загружаю погоду…';
+    return widgetFrame(w, w.city, h('div', { class: 'wempty' }, text,
+      state.error ? h('button', { class: 'text-btn outline', onclick: () => { widgetCache.delete('weather|' + w.city.toLowerCase()); renderWidget(w); } }, 'Ещё раз') : ''), [edit]);
+  }
+  const { current: c = {}, daily: d = {}, place } = state.data;
+  const now = h('div', { class: 'wnow' },
+    h('span', { class: 'wicon' }, weatherIcon(c.weather_code, c.is_day !== 0, 40)),
+    h('div', {}, h('div', { class: 'wtemp' }, `${Math.round(c.temperature_2m)}°`),
+      h('div', { class: 'wsub' }, `${wmoText(c.weather_code)} · ощущается ${Math.round(c.apparent_temperature)}° · ветер ${Math.round(c.wind_speed_10m)} км/ч`)));
+  const days = (d.time || []).slice(0, w.wide ? 4 : 3).map((date, i) => h('div', { class: 'wday' },
+    h('span', {}, i === 0 ? 'Сегодня' : new Date(date).toLocaleDateString('ru-RU', { weekday: 'short' })),
+    weatherIcon(d.weather_code[i], true, 20),
+    h('b', {}, `${Math.round(d.temperature_2m_max[i])}°`), h('small', {}, `${Math.round(d.temperature_2m_min[i])}°`)));
+  return widgetFrame(w, place || w.city, h('div', {}, now, h('div', { class: 'wdays' }, ...days)), [edit]);
+}
+
+// ----- заметка -----
+function noteWidget(w) {
+  const area = h('textarea', { class: 'wnote', placeholder: 'Запишите что-нибудь…', spellcheck: 'true' });
+  area.value = w.text || '';
+  area.addEventListener('input', () => patchWidget(w.id, { text: area.value.slice(0, 20000) }));
+  area.addEventListener('keydown', (event) => event.stopPropagation());
+  return widgetFrame(w, 'Заметка', area);
+}
+
+// ----- список дел -----
+function todoWidget(w) {
+  const items = w.items || [];
+  const list = h('div', { class: 'wtodo' }, ...items.map((item, i) => {
+    const box = h('input', { type: 'checkbox' });
+    box.checked = !!item.done;
+    box.addEventListener('change', () => { items[i].done = box.checked; patchWidget(w.id, { items }, true); });
+    return h('label', { class: 'witem' + (item.done ? ' done' : '') }, box, h('span', {}, item.text),
+      h('button', { class: 'wbtn', title: 'Удалить', onclick: (event) => { event.preventDefault(); items.splice(i, 1); patchWidget(w.id, { items }, true); } }, icon('x', 13)));
+  }));
+  const input = h('input', { class: 'field', placeholder: 'Новое дело и Enter', spellcheck: 'false' });
+  input.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.key !== 'Enter' || !input.value.trim()) return;
+    items.push({ text: input.value.trim().slice(0, 300), done: false });
+    patchWidget(w.id, { items: items.slice(0, 100) }, true);
+    widgetNodes.get(w.id)?.querySelector('.field')?.focus();
+  });
+  const left = items.filter((x) => !x.done).length;
+  return widgetFrame(w, items.length ? `Дела · осталось ${left}` : 'Дела', h('div', {}, list, input));
+}
+
+// ----- календарь -----
+function calendarWidget(w) {
+  const today = new Date();
+  const shown = new Date(today.getFullYear(), today.getMonth() + (w.offset || 0), 1);
+  const first = (shown.getDay() + 6) % 7; // понедельник — первый день
+  const days = new Date(shown.getFullYear(), shown.getMonth() + 1, 0).getDate();
+  const cells = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => h('span', { class: 'wdow' }, d));
+  for (let i = 0; i < first; i++) cells.push(h('span'));
+  for (let d = 1; d <= days; d++) {
+    const isToday = !w.offset && d === today.getDate();
+    const weekend = (first + d - 1) % 7 >= 5;
+    cells.push(h('span', { class: 'wd' + (isToday ? ' today' : '') + (weekend ? ' we' : '') }, String(d)));
+  }
+  const month = shown.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }).replace(' г.', '');
+  const nav = (delta) => h('button', { class: 'wbtn', title: delta < 0 ? 'Прошлый месяц' : 'Следующий месяц', onclick: () => { w.offset = (w.offset || 0) + delta; renderWidget(w); } },
+    icon(delta < 0 ? 'back' : 'forward', 14));
+  return widgetFrame(w, month[0].toUpperCase() + month.slice(1), h('div', { class: 'wcal' }, ...cells), [nav(-1), nav(1)]);
+}
+
+// ----- курсы валют -----
+function ratesWidget(w) {
+  const state = fetchWidget(w, 'rates', 3 * 60 * 60 * 1000);
+  if (!state.data) return widgetFrame(w, 'Курсы валют', h('div', { class: 'wempty' }, state.error || 'Загружаю курсы…'));
+  const names = { USD: 'Доллар', EUR: 'Евро', CNY: 'Юань' };
+  const rows = state.data.items.map(({ code, value, prev }) => {
+    const diff = prev ? value - prev : 0;
+    const sign = diff > 0.0049 ? 'up' : diff < -0.0049 ? 'down' : '';
+    return h('div', { class: 'wrate' },
+      h('span', { class: 'wcode' }, code), h('span', { class: 'wname' }, names[code] || code),
+      h('b', {}, value.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₽'),
+      h('small', { class: sign }, sign ? (diff > 0 ? '+' : '−') + Math.abs(diff).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0,00'));
+  });
+  const day = state.data.date.slice(0, 5); // 30.11 — год и так понятен
+  const title = state.data.source === 'cbr' ? `Курсы ЦБ на ${day}` : `Курсы на ${day}`;
+  return widgetFrame(w, title, h('div', { class: 'wrates' }, ...rows));
+}
+
+// ----- таймер -----
+// Конец отсчёта хранится как время (endAt), поэтому таймер идёт и при закрытой вкладке.
+let timerTick = 0;
+function timerLeft(w) {
+  if (w.endAt) return Math.max(0, w.endAt - Date.now());
+  return w.paused ?? (w.minutes || 25) * 60000;
+}
+const mmss = (ms) => { const s = Math.ceil(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+function timerWidget(w) {
+  const left = timerLeft(w);
+  const running = !!w.endAt;
+  const total = (w.minutes || 25) * 60000;
+  const time = h('div', { class: 'wtime' }, mmss(left));
+  const bar = h('div', { class: 'wbar' }, h('i', { style: `transform: scaleX(${1 - left / total})` }));
+  const start = () => patchWidget(w.id, { endAt: Date.now() + timerLeft(w), paused: undefined }, true);
+  const pause = () => patchWidget(w.id, { paused: timerLeft(w), endAt: undefined }, true);
+  const reset = () => patchWidget(w.id, { paused: undefined, endAt: undefined }, true);
+  const presets = [[5, '5'], [15, '15'], [25, '25'], [50, '50']].map(([m, label]) =>
+    h('button', { class: 'setcat' + ((w.minutes || 25) === m ? ' on' : ''), onclick: () => patchWidget(w.id, { minutes: m, paused: undefined, endAt: undefined }, true) }, label + ' мин'));
+  const controls = h('div', { class: 'wtimer-ctl' },
+    h('button', { class: 'text-btn primary', onclick: running ? pause : start }, running ? 'Пауза' : left < total ? 'Продолжить' : 'Старт'),
+    h('button', { class: 'text-btn outline', onclick: reset }, 'Сбросить'));
+  ensureTimerTick();
+  return widgetFrame(w, 'Таймер', h('div', {}, time, bar, controls, h('div', { class: 'wpresets' }, ...presets)));
+}
+function ensureTimerTick() {
+  if (timerTick || !widgets?.some((w) => w.kind === 'timer' && w.endAt)) return;
+  timerTick = setInterval(() => {
+    const live = (widgets || []).filter((w) => w.kind === 'timer' && w.endAt);
+    if (!live.length) { clearInterval(timerTick); timerTick = 0; return; }
+    for (const w of live) {
+      if (w.endAt <= Date.now()) {
+        patchWidget(w.id, { endAt: undefined, paused: undefined });
+        saveWidgets(true);
+        toast(`Таймер: ${w.minutes || 25} мин прошли`);
+      }
+      const node = widgetNodes.get(w.id);
+      if (node?.isConnected) renderWidget(w);
+    }
+  }, 1000);
+}
+
+const WIDGET_RENDER = { weather: weatherWidget, note: noteWidget, todo: todoWidget, calendar: calendarWidget, rates: ratesWidget, timer: timerWidget };
+
 function renderStart() {
   renderEngines();
   renderWallpaper();
@@ -1526,6 +1852,7 @@ function renderStart() {
       h('span', { class: 'plus' }, icon('plus', 22)), h('span', { class: 'name' }, 'Добавить'));
     el.tiles.replaceChildren(...tiles, ...(tiles.length < limit ? [add] : []));
   }
+  renderWidgets();
   el.stat.replaceChildren(
     icon('shield', 14),
     S.adblock ? 'Заблокировано рекламы и трекеров: ' : 'Блокировка рекламы выключена',
@@ -2641,6 +2968,7 @@ window.addEventListener('contextmenu', (event) => {
 
 window.ui = {
   setState,
+  widgetData,
   setSuggestions,
   setFix,
   setHistory,

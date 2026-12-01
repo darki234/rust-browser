@@ -184,6 +184,8 @@ pub enum UserEvent {
     PageTranslated(u32, u64, Result<Vec<String>, String>),
     /// Перевод выделенного текста готов: (вкладка, номер запроса, итог).
     SelTranslated(u32, u64, Result<(String, String, String), String>),
+    /// Ответ для виджета новой вкладки (погода, курсы) — JSON для интерфейса.
+    WidgetData(String),
     /// Исправленный запрос адресной строки (номер запроса, исправление).
     SpellFix(u64, Option<(String, spell::Fix)>),
     ExtPopupMeasure,
@@ -414,6 +416,8 @@ struct App {
     /// Удалённые пользователем расширения: id → когда удалено. Без этого синхронизация
     /// возвращала удалённое (в другой копии списка оно ещё было) и скачивала его заново.
     ext_removed: std::collections::BTreeMap<String, u64>,
+    /// Виджеты новой вкладки (погода, заметка, дела…) с их содержимым.
+    widgets: Vec<Value>,
     /// Предзагрузка с плитки: (вкладка, адрес, скрытый webview, который уже грузит сайт).
     prewarm: Option<(u32, String, WebView)>,
     /// Группы вкладок.
@@ -645,6 +649,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ext_browsers: Vec::new(),
         ext_quiet: Default::default(),
         ext_removed: Default::default(),
+        widgets: Vec::new(),
         prewarm: None,
         update_ready: false,
         last_update_check: instant_ago(Duration::from_secs(3600 - 20)),
@@ -730,6 +735,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.extensions = app.store.read_named("extensions.json");
     app.ext_removed = app.store.read_named("extensions_removed.json");
+    app.widgets = app.store.read_named("widgets.json");
     let stored_autofill: autofill::Stored = app.store.read_named("autofill.json");
     // не расшифровалось (другая учётная запись Windows, повреждение) — файл не трогаем,
     // иначе первое же сохранение стёрло бы адреса и карты
@@ -1933,6 +1939,9 @@ impl App {
                     }
                 }
             }
+            UserEvent::WidgetData(json) => {
+                let _ = self.ui.evaluate_script(&format!("ui.widgetData({json})"));
+            }
             UserEvent::SelTranslated(id, seq, result) => {
                 let reply = match result {
                     Ok((text, from, to)) => json!({ "seq": seq, "text": text, "from": from, "to": to }),
@@ -2820,6 +2829,34 @@ impl App {
             "ready" => {
                 self.sent.clear(); // интерфейс перезагрузился — нужно всё состояние
                 self.dirty = true;
+            }
+            // виджеты новой вкладки: список целиком (порядок, размеры, текст заметок и дел)
+            "widgets_set" => {
+                let Some(list) = message["list"].as_array() else { return };
+                let size = serde_json::to_string(list).map_or(usize::MAX, |t| t.len());
+                if list.len() > 24 || size > 200_000 {
+                    return;
+                }
+                self.widgets = list.clone();
+                self.store.write_named("widgets.json", &self.widgets);
+                self.dirty = true;
+            }
+            "widget_fetch" => {
+                let (id, kind) = (text("id"), text("kind"));
+                let city: String = text("city").chars().take(80).collect();
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let reply = match kind.as_str() {
+                        "weather" => widget_weather(&city),
+                        "rates" => widget_rates(),
+                        _ => Err("неизвестный виджет".into()),
+                    };
+                    let reply = match reply {
+                        Ok(data) => json!({ "id": id, "kind": kind, "data": data }),
+                        Err(error) => json!({ "id": id, "kind": kind, "error": error }),
+                    };
+                    let _ = proxy.send_event(UserEvent::WidgetData(reply.to_string()));
+                });
             }
             "peek" => {
                 let rect = ["x", "y", "w", "h"].map(|k| message[k].as_f64());
@@ -4013,6 +4050,7 @@ impl App {
             "active": self.active,
             "bookmarked": bookmarked,
             "bookmarks": self.store.bookmarks,
+            "widgets": self.widgets,
             "downloads": self.downloads,
             "adblock": settings.adblock,
             "blockedTotal": settings.blocked_total,
@@ -4097,7 +4135,7 @@ impl App {
         });
         let mut state = state;
         if let Value::Object(fields) = &mut state {
-            for key in ["bookmarks", "downloads", "engines", "settings", "logins", "pwNever", "extensions", "extBrowsers", "autofill"] {
+            for key in ["bookmarks", "widgets", "downloads", "engines", "settings", "logins", "pwNever", "extensions", "extBrowsers", "autofill"] {
                 let Some(value) = fields.get(key) else { continue };
                 let text = value.to_string();
                 if self.sent.get(key) == Some(&text) {
@@ -5503,6 +5541,140 @@ fn parse_dict(body: &[u8]) -> Option<(String, String)> {
     (!translated.trim().is_empty()).then(|| (translated.to_string(), from.to_string()))
 }
 
+/// Погода для виджета: город → координаты → текущая погода и прогноз на 4 дня (Open-Meteo, без ключей).
+fn widget_weather(city: &str) -> Result<Value, String> {
+    let city = city.trim();
+    if city.is_empty() {
+        return Err("не указан город".into());
+    }
+    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=1&language=ru&name={}", percent_encode(city));
+    let (body, _) = icons::curl(&url, 200_000, 10).ok_or("нет связи с сервисом погоды")?;
+    let found: Value = serde_json::from_slice(&body).map_err(|_| "сервис погоды ответил непонятно")?;
+    let place = found["results"].get(0).ok_or("такой город не найден")?;
+    let (lat, lon) = (place["latitude"].as_f64().ok_or("нет координат")?, place["longitude"].as_f64().ok_or("нет координат")?);
+    let url = format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&timezone=auto&forecast_days=4\
+         &current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day\
+         &daily=weather_code,temperature_2m_max,temperature_2m_min"
+    );
+    let (body, _) = icons::curl(&url, 500_000, 10).ok_or("нет связи с сервисом погоды")?;
+    let forecast: Value = serde_json::from_slice(&body).map_err(|_| "сервис погоды ответил непонятно")?;
+    Ok(json!({ "place": place["name"], "current": forecast["current"], "daily": forecast["daily"] }))
+}
+
+/// Курсы на сегодня и на прошлый день (для стрелки изменения): сначала ЦБ РФ, а если его сайт
+/// недоступен (он не пускает зарубежные адреса — например, через VPN) — открытый набор курсов на jsDelivr.
+fn widget_rates() -> Result<Value, String> {
+    widget_rates_cbr().or_else(|_| widget_rates_open())
+}
+
+fn widget_rates_open() -> Result<Value, String> {
+    let fetch = |tag: &str| -> Option<Value> {
+        let url = format!("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@{tag}/v1/currencies/rub.json");
+        let (body, _) = icons::curl(&url, 400_000, 10)?;
+        serde_json::from_slice(&body).ok()
+    };
+    let today = fetch("latest").ok_or("нет связи с сервисом курсов")?;
+    let date = today["date"].as_str().unwrap_or("").to_string();
+    let prev_tag = {
+        let mut parts = date.split('-').filter_map(|p| p.parse::<i64>().ok());
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(y), Some(m), Some(d)) => {
+                let (y, m, d) = civil_from_days(civil_days(y, m as u32, d as u32) - 1);
+                format!("{y}-{m:02}-{d:02}")
+            }
+            _ => String::new(),
+        }
+    };
+    let before = if prev_tag.is_empty() { None } else { fetch(&prev_tag) };
+    // в файле — сколько единиц валюты за рубль; нужен обратный курс
+    let rate = |data: &Value, code: &str| data["rub"][code.to_lowercase()].as_f64().filter(|v| *v > 0.0).map(|v| 1.0 / v);
+    let items: Vec<Value> = ["USD", "EUR", "CNY"]
+        .iter()
+        .filter_map(|code| {
+            let now = rate(&today, code)?;
+            Some(json!({ "code": code, "value": now, "prev": before.as_ref().and_then(|b| rate(b, code)) }))
+        })
+        .collect();
+    if items.is_empty() {
+        return Err("сервис курсов ничего не прислал".into());
+    }
+    let shown = date.split('-').rev().collect::<Vec<_>>().join(".");
+    Ok(json!({ "date": shown, "items": items, "source": "market" }))
+}
+
+fn widget_rates_cbr() -> Result<Value, String> {
+    let fetch = |url: &str| -> Result<String, String> {
+        let (body, _) = icons::curl(url, 300_000, 6).ok_or("нет связи с сайтом ЦБ")?;
+        Ok(String::from_utf8_lossy(&body).to_string())
+    };
+    let today = fetch("https://www.cbr.ru/scripts/XML_daily.asp")?;
+    let date = cbr_date(&today).ok_or("ЦБ ответил непонятно")?;
+    // день до даты курса: ЦБ отдаёт последний курс на эту дату или раньше
+    let prev_day = {
+        let (d, m, y) = (date.0, date.1, date.2);
+        let days = civil_days(y, m, d) - 1;
+        let (y, m, d) = civil_from_days(days);
+        format!("{d:02}/{m:02}/{y}")
+    };
+    let before = fetch(&format!("https://www.cbr.ru/scripts/XML_daily.asp?date_req={prev_day}")).unwrap_or_default();
+    let items: Vec<Value> = ["USD", "EUR", "CNY"]
+        .iter()
+        .filter_map(|code| {
+            let now = cbr_rate(&today, code)?;
+            Some(json!({ "code": code, "value": now, "prev": cbr_rate(&before, code) }))
+        })
+        .collect();
+    if items.is_empty() {
+        return Err("ЦБ не прислал курсы".into());
+    }
+    Ok(json!({ "date": format!("{:02}.{:02}.{}", date.0, date.1, date.2), "items": items, "source": "cbr" }))
+}
+
+/// Дата курса из корня ответа ЦБ: Date="02.12.2026".
+fn cbr_date(xml: &str) -> Option<(u32, u32, i64)> {
+    let at = xml.find("Date=\"")? + 6;
+    let raw = xml.get(at..at + 10)?;
+    let mut parts = raw.split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// Курс валюты за одну единицу: Value / Nominal.
+fn cbr_rate(xml: &str, code: &str) -> Option<f64> {
+    let at = xml.find(&format!("<CharCode>{code}</CharCode>"))?;
+    let tail = &xml[at..];
+    let tag = |name: &str| -> Option<f64> {
+        let open = format!("<{name}>");
+        let start = tail.find(&open)? + open.len();
+        let end = start + tail[start..].find('<')?;
+        tail[start..end].trim().replace(',', ".").parse().ok()
+    };
+    Some(tag("Value")? / tag("Nominal")?.max(1.0))
+}
+
+/// Дни от 1970-01-01 и обратно (алгоритм Хиннанта) — чтобы найти вчерашнюю дату без библиотек.
+fn civil_days(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
 fn translate_text(text: &str) -> Result<(String, String, String), String> {
     let request = |to: &str| -> Result<(String, String), String> {
         let url = format!(
@@ -6566,6 +6738,19 @@ mod tests {
         assert_eq!(rest_action(min(15), 15, false, false, true), Rest::Suspend);
         assert_eq!(rest_action(min(20), 15, true, false, true), Rest::Keep); // уже спит
         assert_eq!(rest_action(min(45), 15, true, false, true), Rest::Discard);
+    }
+
+    #[test]
+    fn cbr_rates_and_dates_parse() {
+        let xml = r#"<ValCurs Date="01.03.2026" name="Foreign Currency Market"><Valute ID="R01235"><NumCode>840</NumCode><CharCode>USD</CharCode><Nominal>1</Nominal><Name>Доллар</Name><Value>91,5025</Value></Valute><Valute><CharCode>CNY</CharCode><Nominal>10</Nominal><Value>126,40</Value></Valute></ValCurs>"#;
+        assert_eq!(cbr_date(xml), Some((1, 3, 2026)));
+        assert!((cbr_rate(xml, "USD").unwrap() - 91.5025).abs() < 1e-9);
+        assert!((cbr_rate(xml, "CNY").unwrap() - 12.64).abs() < 1e-9);
+        assert_eq!(cbr_rate(xml, "EUR"), None);
+        // 1 марта 2026 → 28 февраля
+        assert_eq!(civil_from_days(civil_days(2026, 3, 1) - 1), (2026, 2, 28));
+        assert_eq!(civil_from_days(civil_days(2024, 3, 1) - 1), (2024, 2, 29));
+        assert_eq!(civil_from_days(civil_days(2027, 1, 1) - 1), (2026, 12, 31));
     }
 
     #[test]

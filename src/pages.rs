@@ -122,15 +122,12 @@ pub fn error_page(url: &str, kind: &str, dark: bool) -> String {
   html, body {{ height: 100%; margin: 0; }}
   body {{ display: grid; place-items: center; background: var(--bg); color: var(--text);
     font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", sans-serif; overflow: hidden; }}
-  .glow {{ position: fixed; inset: -30%; opacity: .25; pointer-events: none;
-    background: radial-gradient(40% 40% at 30% 30%, #4f5bf5, transparent 70%),
-                radial-gradient(40% 40% at 70% 65%, #e04a9a, transparent 70%); }}
   .card {{ position: relative; width: min(520px, calc(100% - 40px)); padding: 40px 36px 32px;
     background: var(--surface); border: 1px solid var(--border); border-radius: 22px;
-    box-shadow: 0 20px 60px rgba(0,0,0,.25); text-align: center; animation: rise .5s cubic-bezier(.2,.8,.2,1); }}
+    text-align: center; animation: rise .5s cubic-bezier(.2,.8,.2,1); }}
   @keyframes rise {{ from {{ opacity: 0; transform: translateY(16px) scale(.98); }} }}
   .icon {{ width: 64px; height: 64px; margin: 0 auto 18px; display: grid; place-items: center;
-    border-radius: 20px; background: linear-gradient(135deg, #4f5bf5, #e04a9a); color: #fff; }}
+    border-radius: 20px; background: var(--border); color: var(--text); }}
   h1 {{ margin: 0 0 8px; font-size: 22px; font-weight: 600; }}
   .host {{ display: inline-block; margin-bottom: 14px; padding: 3px 12px; border-radius: 12px;
     background: var(--border); color: var(--muted); font-size: 13px; word-break: break-all; }}
@@ -143,7 +140,6 @@ pub fn error_page(url: &str, kind: &str, dark: bool) -> String {
   .primary:hover {{ filter: brightness(1.1); }}
   .ghost {{ background: transparent; color: var(--text); border: 1px solid var(--border); }}
 </style></head><body>
-<div class="glow"></div>
 <div class="card">
   <div class="icon"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{glyph}</svg></div>

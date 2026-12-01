@@ -1307,7 +1307,9 @@ pub fn style_window(hwnd: isize, dark: bool) {
         let colorref = r as u32 | (g as u32) << 8 | (b as u32) << 16;
         FRAME_COLOR.store(colorref, Ordering::Relaxed);
         set(windows::Win32::Graphics::Dwm::DWMWA_CAPTION_COLOR, colorref as i32);
-        set(windows::Win32::Graphics::Dwm::DWMWA_BORDER_COLOR, colorref as i32);
+        // Рамку в 1 px Windows рисует сама — светлой или цветом акцента, и вокруг тёмного окна
+        // она выглядела белой каймой. Убираем её совсем (DWMWA_COLOR_NONE); тень и скругление остаются.
+        set(windows::Win32::Graphics::Dwm::DWMWA_BORDER_COLOR, 0xFFFF_FFFEu32 as i32);
         let _ = windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(frame_proc), 0x5242, 0);
         let _ = windows::Win32::Graphics::Gdi::RedrawWindow(
             Some(hwnd),
