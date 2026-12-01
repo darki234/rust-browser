@@ -1830,7 +1830,7 @@ body.glass .setcats { background: transparent; backdrop-filter: blur(16px); }
 @keyframes sc-top { 0%, 80% { transform: scaleY(2); animation-timing-function: cubic-bezier(.3, 0, .2, 1); } 100% { transform: none; } }
 @keyframes sc-walls { 0%, 80% { transform: translateY(12px) scaleY(0); animation-timing-function: cubic-bezier(.3, 0, .2, 1); } 100% { transform: none; } }
 
-/* «Чертёж»: лист с сеткой, рамкой и штампом; три вида гайки прорисовываются линиями,
+/* «Чертёж»: лист с сеткой и рамкой; три вида гайки прорисовываются линиями,
    появляются осевые, размеры и подписи; затем лист пропадает и остаётся залитая цветом гайка */
 .s-blueprint { --td: 1.5s; --ink: color-mix(in srgb, var(--text) 55%, transparent); }
 .s-blueprint .sbg {
@@ -1848,18 +1848,6 @@ body.glass .setcats { background: transparent; backdrop-filter: blur(16px); }
   border: 1px solid var(--ink);
   animation: bp-frame .55s cubic-bezier(.5, 0, .2, 1) backwards, s-hide .35s 1.3s forwards;
 }
-.s-blueprint .bp-block {
-  position: absolute; right: 18px; bottom: 18px;
-  display: grid; grid-template-columns: auto auto;
-  border-top: 1px solid var(--ink); border-left: 1px solid var(--ink);
-  font: 11px/1 "Cascadia Mono", Consolas, monospace; color: var(--muted);
-  animation: s-hide .35s 1.3s forwards;
-}
-.s-blueprint .bp-block span {
-  padding: 7px 12px; border-right: 1px solid var(--ink); border-bottom: 1px solid var(--ink);
-  animation: s-show .3s var(--ease) backwards; animation-delay: calc(.55s + var(--i) * 50ms);
-}
-.s-blueprint .bp-block b { font-weight: 600; color: var(--text); letter-spacing: .08em; }
 .s-blueprint .scene { overflow: visible; }
 /* пока идёт чертёж, лист крупнее; когда гайка заливается цветом — сцена уменьшается до логотипа */
 .s-blueprint .slogo { animation: bp-zoom 1.45s both; }

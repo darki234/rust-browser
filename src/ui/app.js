@@ -3737,7 +3737,7 @@ const SPLASH_SCENES = {
   },
   // гайка спереди наворачивается тремя щелчками и наклоняется
   screw: () => scene(nutSvg(PATINA, 'front') + ticks()),
-  // лист чертежа: рамка и штамп, три вида гайки с осевыми, размерами и резьбой; потом остаётся одна гайка
+  // лист чертежа: рамка, три вида гайки с осевыми, размерами и резьбой; потом остаётся одна гайка
   blueprint: () => {
     // d — когда элемент начинает появляться (секунды)
     const ln = (shape, d, extra = '') => shape.replace(/^<(\w+)/, `<$1 class="ln${extra}" pathLength="1" style="--d:${d}s"`);
@@ -3875,11 +3875,8 @@ function playSplash(kind, preview = false) {
     h('div', { class: 'scenter' }, logo, title, h('div', { class: 'sbar' }, h('i'))));
   if (kind === 'hexgrid') hexCanvas(box.querySelector('canvas'), performance.now() + 1500);
   if (kind === 'blueprint') {
-    // рамка листа и штамп в углу, как на настоящем чертеже
-    const cells = [['<b>ALLOY</b>', 'Лист 1'], ['Гайка шестигранная М24', 'Масштаб 1:1'], ['Бронза, патина', 'Изм. 0.3']];
-    const block = h('div', { class: 'bp-block' });
-    block.innerHTML = cells.flat().map((text, i) => `<span style="--i:${i}">${text}</span>`).join('');
-    box.querySelector('.sbg').after(h('div', { class: 'bp-frame' }), block);
+    // рамка листа, как на настоящем чертеже
+    box.querySelector('.sbg').after(h('div', { class: 'bp-frame' }));
   }
   let done = false;
   const run = ++splashRun;
