@@ -100,7 +100,7 @@ pub struct Settings {
     pub buttons: Vec<CustomButton>,
     /// Когда журнал очищали (секунды Unix) — чтобы очистка дошла до других компьютеров.
     pub history_cleared: u64,
-    /// Заставка при запуске: compass, aurora, warp, minimal или off.
+    /// Заставка при запуске (см. SPLASHES в app.js) или off.
     pub splash: String,
     /// "smooth" | "fast" | "bouncy" | "off"
     pub motion: String,
@@ -164,7 +164,7 @@ impl Default for Settings {
             update_source: String::new(),
             buttons: Vec::new(),
             history_cleared: 0,
-            splash: "compass".to_string(),
+            splash: "oxidize".to_string(),
             motion: "smooth".to_string(),
             bar_style: "classic".to_string(),
             newtab_layout: "clock".to_string(),

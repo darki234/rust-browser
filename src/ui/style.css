@@ -1772,74 +1772,171 @@ body.glass .setcats { background: transparent; backdrop-filter: blur(16px); }
 #splash .sbg, #splash .swarp { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #splash .sbg i { display: none; }
 #splash .scenter { position: relative; display: flex; flex-direction: column; align-items: center; gap: 22px; }
-#splash .slogo { width: 112px; height: 112px; }
-#splash .logo { width: 100%; height: 100%; overflow: visible; }
+#splash .slogo { width: 136px; height: 136px; }
+#splash .scene { display: block; width: 100%; height: 100%; overflow: visible; }
 #splash .stitle {
   display: flex;
   font: 300 30px/1 "Segoe UI Variable Display", "Segoe UI", sans-serif;
   letter-spacing: .02em;
   color: var(--text);
 }
-#splash .stitle span { display: inline-block; animation: s-letter .55s var(--ease) backwards; animation-delay: calc(.45s + var(--i) * 28ms); }
+#splash .stitle span { display: inline-block; animation: s-letter .5s var(--ease) backwards; animation-delay: calc(var(--td, .45s) + var(--i) * 30ms); }
 #splash .sbar { display: none; }
-@keyframes s-letter { from { opacity: 0; transform: translateY(14px); filter: blur(6px); } }
-
-/* «Комета»: фон выпрыгивает, курсор влетает снизу слева, за ним прорисовываются шлейфы, волна */
-.s-compass .sq { transform-origin: 256px 256px; animation: s-pop .55s var(--spring) backwards; }
-.s-compass .arrow { animation: s-fly .75s .2s cubic-bezier(.2, .9, .25, 1.12) backwards; }
-.s-compass .trail { stroke-dasharray: 100; animation: s-trail .6s .55s var(--ease) backwards; }
-.s-compass .t2 { animation-delay: .62s; }
-.s-compass .t3 { animation-delay: .69s; }
-.s-compass .slogo { position: relative; }
-.s-compass .slogo::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 56px;
-  width: 112px;
-  height: 112px;
-  margin: -56px 0 0 -56px;
-  border-radius: 30px;
-  border: 2px solid color-mix(in srgb, var(--accent) 70%, #fff);
-  animation: s-wave 1.1s .5s var(--ease) both;
-}
-.s-compass.leave .slogo { animation: s-zoom .48s cubic-bezier(.6, 0, .8, .4) forwards; }
-.s-compass.leave { animation: s-fade .48s .08s ease-in forwards; }
-.s-compass.leave .stitle { animation: s-fade .2s ease-in forwards; }
-@keyframes s-pop { from { opacity: 0; transform: scale(.3) rotate(-18deg); } }
-@keyframes s-fly { from { opacity: 0; transform: translate(-150px, 150px) scale(.5); } }
-@keyframes s-trail { from { stroke-dashoffset: -100; } } /* шлейф тянется от курсора назад */
-@keyframes s-wave { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(2.6); } }
-@keyframes s-zoom { to { opacity: 0; transform: scale(9); } }
+@keyframes s-letter { from { opacity: 0; transform: translateY(12px); } }
+@keyframes s-show { from { opacity: 0; } }
+@keyframes s-hide { to { opacity: 0; } }
 @keyframes s-fade { to { opacity: 0; } }
 
-/* «Сияние»: цветные облака разгораются и кружатся, потом занавес уезжает вверх */
-.s-aurora { --bg: #05060c; --text: #f2f3ff; }
-#splash.s-aurora { background: #05060c; }
-#splash.s-aurora .sbg i {
-  display: block;
-  position: absolute;
-  width: 42vmax;
-  height: 42vmax;
-  left: 50%;
-  top: 50%;
-  margin: -21vmax 0 0 -21vmax;
-  border-radius: 50%;
-  filter: blur(80px);
-  mix-blend-mode: screen;
-  opacity: .5;
-  animation: s-blob 1.6s var(--ease) backwards;
+/* Гайка заставок: части наклоняются вокруг центра верхней грани (50, 38).
+   Вид спереди — верхняя грань растянута вдвое, бока сжаты в линию; наклон — возврат к обычному виду */
+#splash .nt-move, #splash .nt-top, #splash .nt-walls, #splash .nt-hole { transform-origin: 50px 38px; }
+@keyframes nt-top-tilt { from { transform: scaleY(2); } }
+@keyframes nt-move-tilt { from { transform: translateY(12px); } }
+@keyframes nt-walls-tilt { from { transform: translateY(12px) scaleY(0); } }
+/* щелчки вокруг гайки — короткая вспышка чёрточек */
+#splash .ticks { opacity: 0; transform-origin: 50px 50px; }
+#splash .ticks line { stroke: var(--text); stroke-width: 2.2; stroke-linecap: round; opacity: .7; }
+@keyframes tick { 0% { opacity: 0; transform: scale(.94); } 30% { opacity: 1; } 100% { opacity: 0; transform: scale(1.14); } }
+
+/* общий уход: сцена чуть поднимается и тает */
+#splash.leave:not(.s-warp, .s-minimal) { animation: s-fade .4s .06s cubic-bezier(.4, 0, 1, 1) forwards; }
+#splash.leave:not(.s-warp, .s-minimal) .scenter { animation: s-leave .46s cubic-bezier(.4, 0, .2, 1) forwards; }
+@keyframes s-leave { to { transform: translateY(-14px) scale(.97); } }
+
+/* «Окисление»: медная гайка, по ней пятнами расходится патина */
+.s-oxidize { --td: .85s; }
+.s-oxidize .rise { transform-origin: 50px 50px; animation: ox-rise .5s var(--ease) backwards; }
+.s-oxidize .spot { transform-box: fill-box; transform-origin: center; animation: ox-spot .6s cubic-bezier(.2, .7, .2, 1) backwards; animation-delay: calc(.4s + var(--i) * 65ms); }
+@keyframes ox-rise { from { opacity: 0; transform: translateY(10px) scale(.92); } }
+@keyframes ox-spot { from { transform: scale(0); } }
+
+/* «Закручивание»: три поворота по грани со щелчком, потом гайка ложится набок */
+.s-screw { --td: 1.2s; }
+.s-screw .nt-move { animation: sc-move 1.36s both; }
+.s-screw .nt-top { animation: sc-top 1.36s both; }
+.s-screw .nt-walls { animation: sc-walls 1.36s both; }
+.s-screw .ticks { animation: tick .32s .34s, tick .32s .68s, tick .32s 1.02s; }
+@keyframes sc-move {
+  0% { opacity: 0; transform: translateY(12px) rotate(-180deg) scale(1.32); animation-timing-function: cubic-bezier(.2, .8, .3, 1.25); }
+  8% { opacity: 1; }
+  25% { transform: translateY(12px) rotate(-120deg) scale(1.21); }
+  32% { transform: translateY(12px) rotate(-120deg) scale(1.21); animation-timing-function: cubic-bezier(.2, .8, .3, 1.25); }
+  50% { transform: translateY(12px) rotate(-60deg) scale(1.1); }
+  57% { transform: translateY(12px) rotate(-60deg) scale(1.1); animation-timing-function: cubic-bezier(.2, .8, .3, 1.25); }
+  75% { transform: translateY(12px) rotate(0deg) scale(1); }
+  80% { transform: translateY(12px) rotate(0deg) scale(1); animation-timing-function: cubic-bezier(.3, 0, .2, 1); }
+  100% { opacity: 1; transform: none; }
 }
-.s-aurora .sbg i:nth-child(1) { background: #5b6cff; --dx: -22vmax; --dy: -12vmax; }
-.s-aurora .sbg i:nth-child(2) { background: #c04bff; --dx: 22vmax; --dy: -8vmax; animation-delay: .08s; }
-.s-aurora .sbg i:nth-child(3) { background: #ff4f9a; --dx: 4vmax; --dy: 18vmax; animation-delay: .16s; }
-.s-aurora .sbg i { transform: translate(var(--dx), var(--dy)) scale(1); }
-.s-aurora .slogo { animation: s-rise .8s .25s var(--spring) backwards; }
-.s-aurora .stitle { font-size: 34px; text-shadow: 0 0 30px rgba(190, 140, 255, .7); }
-.s-aurora.leave { animation: s-curtain .48s cubic-bezier(.7, 0, .3, 1) forwards; }
-@keyframes s-blob { from { opacity: 0; transform: translate(0, 0) scale(.1) rotate(-90deg); } }
-@keyframes s-rise { from { opacity: 0; transform: translateY(30px) scale(.8); } }
-@keyframes s-curtain { to { transform: translateY(-100%); border-radius: 0 0 50% 50%; } }
+@keyframes sc-top { 0%, 80% { transform: scaleY(2); animation-timing-function: cubic-bezier(.3, 0, .2, 1); } 100% { transform: none; } }
+@keyframes sc-walls { 0%, 80% { transform: translateY(12px) scaleY(0); animation-timing-function: cubic-bezier(.3, 0, .2, 1); } 100% { transform: none; } }
+
+/* «Чертёж»: сетка, осевые и размерные линии, контур прорисовывается, грани заливаются */
+.s-blueprint { --td: 1.2s; }
+.s-blueprint .sbg {
+  background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-size: 28px 28px;
+  background-position: center;
+  animation: s-show .5s ease-out backwards;
+}
+.s-blueprint .ln { fill: none; stroke: #3aa58a; stroke-width: .9; stroke-linejoin: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; animation: bp-draw .5s cubic-bezier(.5, 0, .2, 1) forwards; }
+.s-blueprint .ln-t { animation-delay: .08s; }
+.s-blueprint .ln-l { animation-delay: .3s; }
+.s-blueprint .ln-f { animation-delay: .37s; }
+.s-blueprint .ln-r { animation-delay: .44s; }
+.s-blueprint .ln-h { animation-delay: .55s; }
+.s-blueprint .dims line { stroke: var(--muted); stroke-width: .45; }
+.s-blueprint .dims .axis { stroke-dasharray: 4 1.6 .8 1.6; stroke-width: .35; }
+.s-blueprint .dims { animation: s-show .35s .45s backwards, s-hide .3s 1.1s forwards; }
+.s-blueprint .fill :is(.nf-l, .nf-f, .nf-r, .nf-t, .nt-hole) { animation: s-show .3s var(--ease) backwards; }
+.s-blueprint .fill .nf-l { animation-delay: .82s; }
+.s-blueprint .fill .nf-f { animation-delay: .88s; }
+.s-blueprint .fill .nf-r { animation-delay: .94s; }
+.s-blueprint .fill .nf-t { animation-delay: 1s; }
+.s-blueprint .fill .nt-hole { animation-delay: 1.06s; }
+.s-blueprint .outline { animation: s-hide .3s 1.12s forwards; }
+@keyframes bp-draw { to { stroke-dashoffset: 0; } }
+
+/* «Сплав»: капли меди и олова стекаются, сплав застывает шестигранником, зеленеет и ложится набок */
+.s-alloy { --td: 1.38s; }
+.s-alloy .cu { animation: al-cu .5s cubic-bezier(.3, 0, .2, 1) forwards; }
+.s-alloy .sn { animation: al-sn .5s cubic-bezier(.3, 0, .2, 1) forwards; }
+.s-alloy .blob { animation: s-show .06s .42s backwards, s-hide .01s 1.13s forwards; }
+.s-alloy .nut { animation: s-show .01s 1.12s backwards; }
+.s-alloy .nt-hole { animation: al-drill .32s 1.12s cubic-bezier(.3, 1.4, .5, 1) backwards; }
+.s-alloy .nt-top { animation: nt-top-tilt .36s 1.36s cubic-bezier(.3, 0, .2, 1) backwards; }
+.s-alloy .nt-move { animation: nt-move-tilt .36s 1.36s cubic-bezier(.3, 0, .2, 1) backwards; }
+.s-alloy .nt-walls { animation: nt-walls-tilt .36s 1.36s cubic-bezier(.3, 0, .2, 1) backwards; }
+@keyframes al-cu { 0% { opacity: 0; transform: translateX(-72px); } 20% { opacity: 1; } 84% { opacity: 1; transform: translateX(-8px); } 100% { opacity: 0; transform: translateX(-5px); } }
+@keyframes al-sn { 0% { opacity: 0; transform: translateX(72px); } 20% { opacity: 1; } 84% { opacity: 1; transform: translateX(8px); } 100% { opacity: 0; transform: translateX(5px); } }
+@keyframes al-drill { from { transform: scale(0); } }
+
+/* «Штамп»: гайка падает, сплющивается от удара, расходятся кольца и крошка, буквы впечатываются */
+.s-stamp { --td: .5s; }
+.s-stamp .drop-in { transform-origin: 50px 80px; animation: st-drop .95s backwards; }
+.s-stamp .ring { fill: none; stroke: var(--text); stroke-width: 1; opacity: 0; transform-box: fill-box; transform-origin: center; animation: st-ring .62s .38s cubic-bezier(.2, .7, .3, 1); }
+.s-stamp .r2 { stroke-width: .6; animation-delay: .47s; }
+.s-stamp .debris rect { fill: #2f8f77; opacity: 0; transform-box: fill-box; transform-origin: center; animation: st-chip .6s .38s cubic-bezier(.2, .8, .4, 1); }
+.s-stamp .scenter { animation: st-shake .32s .38s; }
+.s-stamp .stitle span { animation: st-letter .46s cubic-bezier(.3, 1.5, .5, 1) backwards; animation-delay: calc(.5s + var(--i) * 45ms); }
+@keyframes st-drop {
+  0% { opacity: 0; transform: translateY(-180px); animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+  8% { opacity: 1; }
+  40% { transform: translateY(0) scale(1.14, .8); animation-timing-function: cubic-bezier(.2, .8, .3, 1); }
+  58% { transform: scale(.95, 1.06); }
+  76% { transform: scale(1.02, .985); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes st-ring { 0% { opacity: .5; transform: scale(.7); } 100% { opacity: 0; transform: scale(1.9); } }
+@keyframes st-chip {
+  0% { opacity: 1; transform: none; }
+  55% { opacity: 1; transform: translate(calc(var(--x) * .75), var(--y)) rotate(calc(var(--r) * .6)); }
+  100% { opacity: 0; transform: translate(var(--x), calc(var(--y) * .1)) rotate(var(--r)); }
+}
+@keyframes st-shake { 20% { transform: translateY(3px); } 45% { transform: translateY(-2px); } 70% { transform: translateY(1px); } }
+@keyframes st-letter { from { opacity: 0; transform: translateY(-26px); } }
+
+/* «Соты»: шестигранники волной заполняют экран и стягиваются в одну гайку */
+.s-hexgrid { --td: 1.1s; }
+.s-hexgrid .field { position: absolute; inset: 0; width: 100%; height: 100%; animation: hx-field .01s 1.3s forwards; }
+/* соты собрались — слой убираем целиком: иначе движок оставлял на экране его прежнюю отрисовку и фон светлел */
+@keyframes hx-field { to { opacity: 0; visibility: hidden; } }
+.s-hexgrid .cell {
+  fill: color-mix(in srgb, var(--text) 7%, transparent);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: hx-in .42s cubic-bezier(.3, 1.35, .5, 1) backwards, hx-out .5s cubic-bezier(.6, 0, .85, .4) forwards;
+  animation-delay: calc(var(--d) * .34s), calc(.64s + (1 - var(--d)) * .12s);
+}
+.s-hexgrid .cell.tone { fill: #3aa58a; fill-opacity: .5; }
+.s-hexgrid .pop { transform-origin: 50px 50px; animation: hx-pop .5s .98s cubic-bezier(.3, 1.5, .5, 1) backwards; }
+@keyframes hx-in { from { transform: scale(0); } }
+@keyframes hx-out { to { opacity: 0; transform: translate(var(--tx), var(--ty)) scale(.15); } }
+@keyframes hx-pop { from { opacity: 0; transform: scale(.3) rotate(-30deg); } }
+
+/* «Ключ»: ключ заходит справа, проворачивает гайку на грань, уходит; гайка ложится набок */
+.s-wrench { --td: 1.45s; }
+.s-wrench .nut { transform-origin: 50px 50px; animation: wr-pop .42s cubic-bezier(.3, 1.4, .5, 1) backwards; }
+.s-wrench .wr { animation: wr-slide 1.25s .15s both; }
+.s-wrench .wr-hole { fill: var(--bg); }
+.s-wrench .asm { transform-origin: 50px 50px; animation: wr-turn 1.4s both; }
+.s-wrench .ticks { animation: tick .34s .92s; }
+.s-wrench .nt-top { animation: nt-top-tilt .36s 1.42s cubic-bezier(.3, 0, .2, 1) backwards; }
+.s-wrench .nt-move { animation: nt-move-tilt .36s 1.42s cubic-bezier(.3, 0, .2, 1) backwards; }
+.s-wrench .nt-walls { animation: nt-walls-tilt .36s 1.42s cubic-bezier(.3, 0, .2, 1) backwards; }
+@keyframes wr-pop { from { opacity: 0; transform: scale(.6); } }
+@keyframes wr-slide {
+  0% { opacity: 0; transform: translateX(230px); animation-timing-function: cubic-bezier(.2, .8, .25, 1); }
+  8% { opacity: 1; }
+  32% { transform: translateX(0); }
+  68% { opacity: 1; transform: translateX(0); animation-timing-function: cubic-bezier(.5, 0, .8, .3); }
+  100% { opacity: 0; transform: translateX(240px); }
+}
+@keyframes wr-turn {
+  0%, 43% { transform: rotate(0deg); animation-timing-function: cubic-bezier(.45, 0, .2, 1.15); }
+  66% { transform: rotate(60deg); }
+  99.9% { transform: rotate(60deg); }
+  100% { transform: rotate(0deg); }
+}
 
 /* «Гиперпрыжок»: звёзды разгоняются, значок вылетает навстречу, вспышка */
 #splash.s-warp { background: #03040c; }
@@ -1847,18 +1944,21 @@ body.glass .setcats { background: transparent; backdrop-filter: blur(16px); }
 .s-warp .slogo { animation: s-approach 1.1s cubic-bezier(.3, 0, .2, 1) backwards; }
 .s-warp.leave::after { content: ""; position: absolute; inset: 0; background: #fff; animation: s-flash .48s ease-out forwards; }
 .s-warp.leave { animation: s-fade .3s .18s ease-in forwards; }
-@keyframes s-approach { from { opacity: 0; transform: scale(.05); filter: blur(4px); } }
+@keyframes s-approach { from { opacity: 0; transform: scale(.05); } }
 @keyframes s-flash { from { opacity: .85; } to { opacity: 0; } }
 
 /* «Минимализм»: значок, имя и тонкая полоска загрузки */
 .s-minimal .slogo { width: 64px; height: 64px; animation: s-rise .45s var(--ease) backwards; }
-.s-minimal .logo { filter: none; }
 .s-minimal .stitle { font-size: 18px; color: var(--muted); }
 .s-minimal .stitle span { animation-delay: calc(.1s + var(--i) * 15ms); }
 .s-minimal .sbar { display: block; width: 140px; height: 2px; border-radius: 1px; background: var(--hover); overflow: hidden; }
-.s-minimal .sbar i { display: block; height: 100%; background: var(--accent); animation: s-load .7s var(--ease) both; transform-origin: left; }
+.s-minimal .sbar i { display: block; height: 100%; background: #3aa58a; animation: s-load .7s var(--ease) both; transform-origin: left; }
 .s-minimal.leave { animation: s-fade .3s ease-in forwards; }
+@keyframes s-rise { from { opacity: 0; transform: translateY(16px) scale(.9); } }
 @keyframes s-load { from { transform: scaleX(0); } }
+
+/* выбор заставки в параметрах */
+.splash-picks { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 14px; }
 
 /* ---------- пароли ---------- */
 #pwkey { display: none; color: var(--muted); }

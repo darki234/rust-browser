@@ -225,12 +225,12 @@ await check('дата на новой вкладке: месяц со строч
 await check('заставки в параметрах не обрывают друг друга', async () => {
   await ui.evaluate("openHub('settings')");
   await waitFor(() => ui.evaluate("el.hub.offsetHeight > 200"));
-  await ui.evaluate("playSplash('compass', true)");
+  await ui.evaluate("playSplash('oxidize', true)");
   await sleep(600);
-  await ui.evaluate("playSplash('aurora', true)");
+  await ui.evaluate("playSplash('screw', true)");
   await sleep(900); // первая уже закончилась бы, вторая ещё должна играть
   const cls = await ui.evaluate("document.getElementById('splash').className");
-  if (cls !== 'show s-aurora') throw new Error(`вторая заставка оборвалась: ${cls}`);
+  if (cls !== 'show s-screw') throw new Error(`вторая заставка оборвалась: ${cls}`);
   await waitFor(() => ui.evaluate("!document.getElementById('splash').className"), 3000);
   await ui.evaluate('closeHub()');
   await waitFor(() => ui.evaluate('window.__rbShape < 300'), 3000);

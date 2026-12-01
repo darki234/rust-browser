@@ -3675,14 +3675,123 @@ el.url.addEventListener('blur', () => setTimeout(() => {
 
 // ---------- заставка запуска ----------
 
-const LOGO = `<svg class="logo" viewBox="0 0 512 512" aria-hidden="true"> <g class="sq"><g transform="translate(-14,-14) scale(5.4)"> <polygon points="10,38 30,55.3 30,79.3 10,62" fill="#2f8f77"/> <polygon points="30,55.3 70,55.3 70,79.3 30,79.3" fill="#287c67"/> <polygon points="70,55.3 90,38 90,62 70,79.3" fill="#1f6352"/> <polygon points="90,38 70,55.3 30,55.3 10,38 30,20.7 70,20.7" fill="#3aa58a"/> <ellipse cx="50" cy="38" rx="17" ry="8.5" fill="#1d1d22"/> <path d="M36 40 A17 8.5 0 0 0 64 40" fill="none" stroke="#174d40" stroke-width="2"/> </g></g> </svg>`;
-
 const SPLASHES = {
-  compass: { name: 'Комета', ms: 1350 },
-  aurora: { name: 'Сияние', ms: 1450 },
+  oxidize: { name: 'Окисление', ms: 1550 },
+  screw: { name: 'Закручивание', ms: 1600 },
+  blueprint: { name: 'Чертёж', ms: 1700 },
+  alloy: { name: 'Сплав', ms: 1750 },
+  stamp: { name: 'Штамп', ms: 1400 },
+  hexgrid: { name: 'Соты', ms: 1600 },
+  wrench: { name: 'Ключ', ms: 1800 },
   warp: { name: 'Гиперпрыжок', ms: 1300 },
   minimal: { name: 'Минимализм', ms: 750 },
 };
+// заставки до смены значка — показываем «Окисление»
+const SPLASH_DEFAULT = 'oxidize';
+
+// ----- гайка для заставок: та же, что на значке (вид сбоку), в координатах 0…100 -----
+// Части разнесены по группам, чтобы гайку можно было показать «в лоб» и наклонить:
+// верхняя грань растянута по вертикали вдвое — это правильный шестигранник спереди,
+// боковые грани сжаты в линию. Наклон — возврат обоих к обычному виду.
+const NUT_FACES = {
+  l: '10,38 30,55.3 30,79.3 10,62',
+  f: '30,55.3 70,55.3 70,79.3 30,79.3',
+  r: '70,55.3 90,38 90,62 70,79.3',
+  t: '90,38 70,55.3 30,55.3 10,38 30,20.7 70,20.7',
+};
+const PATINA = ['#2f8f77', '#287c67', '#1f6352', '#3aa58a'];
+const COPPER = ['#b96a36', '#a25b2d', '#874b24', '#cf7a42'];
+function nutSvg([l, f, r, t], cls = '') {
+  return `<g class="nut ${cls}">`
+    + `<g class="nt-walls"><polygon class="nf nf-l" points="${NUT_FACES.l}" fill="${l}"/><polygon class="nf nf-f" points="${NUT_FACES.f}" fill="${f}"/><polygon class="nf nf-r" points="${NUT_FACES.r}" fill="${r}"/></g>`
+    + `<g class="nt-move"><g class="nt-top"><polygon class="nf nf-t" points="${NUT_FACES.t}" fill="${t}"/>`
+    + `<g class="nt-hole"><ellipse cx="50" cy="38" rx="17" ry="8.5" fill="#1d1d22"/><path d="M36 40 A17 8.5 0 0 0 64 40" fill="none" stroke="${r}" stroke-width="2"/></g></g></g></g>`;
+}
+const scene = (body, cls = '') => `<svg class="scene ${cls}" viewBox="0 0 100 100" aria-hidden="true">${body}</svg>`;
+// щелчки: шесть коротких чёрточек вокруг гайки, вид спереди (центр 50,50)
+const ticks = () => '<g class="ticks">' + [0, 60, 120, 180, 240, 300].map((a) => {
+  const c = Math.cos((a - 30) * Math.PI / 180), s = Math.sin((a - 30) * Math.PI / 180);
+  return `<line x1="${50 + c * 47}" y1="${50 + s * 47}" x2="${50 + c * 55}" y2="${50 + s * 55}"/>`;
+}).join('') + '</g>';
+
+// фигура из шести кубических кривых: окружность или шестигранник (для перетекания одного в другое)
+function sixPath(r, round) {
+  const pts = [0, 60, 120, 180, 240, 300].map((a) => [Math.cos(a * Math.PI / 180), Math.sin(a * Math.PI / 180)]);
+  const k = 4 / 3 * Math.tan(Math.PI / 12);
+  const P = (i) => pts[i % 6].map((v) => 50 + v * r);
+  let d = `M${P(0).join(' ')}`;
+  for (let i = 0; i < 6; i++) {
+    const [a, b] = [P(i), P(i + 1)];
+    const [ta, tb] = [pts[i % 6], pts[(i + 1) % 6]];
+    const c1 = round ? [a[0] - ta[1] * k * r, a[1] + ta[0] * k * r] : [a[0] + (b[0] - a[0]) / 3, a[1] + (b[1] - a[1]) / 3];
+    const c2 = round ? [b[0] + tb[1] * k * r, b[1] - tb[0] * k * r] : [a[0] + (b[0] - a[0]) * 2 / 3, a[1] + (b[1] - a[1]) * 2 / 3];
+    d += ` C${c1.map((v) => v.toFixed(2)).join(' ')} ${c2.map((v) => v.toFixed(2)).join(' ')} ${b.map((v) => v.toFixed(2)).join(' ')}`;
+  }
+  return d + 'Z';
+}
+
+const SPLASH_SCENES = {
+  // медная гайка, по ней пятнами расходится патина
+  oxidize: () => {
+    const spots = [[30, 40, 22], [62, 30, 20], [76, 60, 22], [40, 68, 22], [52, 48, 20], [18, 58, 16], [86, 42, 14], [56, 80, 16]];
+    return scene(`<defs><clipPath id="ox">${spots.map(([x, y, r], i) => `<circle class="spot" style="--i:${i}" cx="${x}" cy="${y}" r="${r}"/>`).join('')}</clipPath></defs>`
+      + `<g class="rise">${nutSvg(COPPER)}<g clip-path="url(#ox)">${nutSvg(PATINA)}</g></g>`);
+  },
+  // гайка спереди наворачивается тремя щелчками и наклоняется
+  screw: () => scene(nutSvg(PATINA, 'front') + ticks()),
+  // контур как на чертеже, затем грани заливаются
+  blueprint: () => {
+    const outline = Object.entries(NUT_FACES).map(([k, p]) => `<polygon class="ln ln-${k}" pathLength="1" points="${p}"/>`).join('')
+      + '<ellipse class="ln ln-h" pathLength="1" cx="50" cy="38" rx="17" ry="8.5"/>';
+    const dims = '<g class="dims"><line class="axis" x1="2" y1="38" x2="98" y2="38"/><line class="axis" x1="50" y1="8" x2="50" y2="90"/>'
+      + '<line x1="10" y1="88" x2="90" y2="88"/><line x1="10" y1="84" x2="10" y2="92"/><line x1="90" y1="84" x2="90" y2="92"/>'
+      + '<line x1="96" y1="62" x2="96" y2="79.3"/><line x1="93" y1="62" x2="99" y2="62"/><line x1="93" y1="79.3" x2="99" y2="79.3"/></g>';
+    return scene(dims + `<g class="fill">${nutSvg(PATINA)}</g><g class="outline">${outline}</g>`);
+  },
+  // медь и олово стекаются, капля застывает шестигранником и зеленеет
+  alloy: () => scene(
+    '<circle class="drop cu" cx="50" cy="50" r="14" fill="#cf7a42"/><circle class="drop sn" cx="50" cy="50" r="14" fill="#c3c8d0"/>'
+    // время SMIL считается от появления сцены на экране
+    + `<path class="blob" fill="#b08d57" d="${sixPath(19, true)}">`
+    + `<animate attributeName="d" values="${sixPath(19, true)};${sixPath(40, false)}" begin=".44s" dur=".44s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".3 0 .1 1"/>`
+    + '<animate attributeName="fill" values="#b08d57;#3aa58a" begin=".84s" dur=".3s" fill="freeze"/></path>'
+    + nutSvg(PATINA, 'front')),
+  // гайка падает и впечатывается
+  stamp: () => scene('<ellipse class="ring r1" cx="50" cy="80" rx="34" ry="9"/><ellipse class="ring r2" cx="50" cy="80" rx="34" ry="9"/>'
+    + '<g class="debris">' + [[-34, -14], [-24, -26], [-12, -18], [14, -22], [26, -28], [36, -12]].map(([x, y], i) =>
+      `<rect x="48.5" y="76" width="3" height="3" style="--x:${x}px;--y:${y}px;--r:${(i % 2 ? 1 : -1) * (90 + i * 40)}deg"/>`).join('') + '</g>'
+    + `<g class="drop-in">${nutSvg(PATINA)}</g>`),
+  // соты разлетаются по экрану и собираются в одну гайку
+  hexgrid: () => scene(`<g class="pop">${nutSvg(PATINA)}</g>`),
+  // ключ заходит, проворачивает гайку на грань и уходит
+  wrench: () => scene(`<g class="asm">${nutSvg(PATINA, 'front')}`
+    + '<g transform="translate(50 50)"><g class="wr">'
+    + '<rect x="40" y="-50" width="22" height="100" rx="11" fill="#a3afbf"/>'
+    + '<rect x="-30" y="-50" width="84" height="14" rx="7" fill="#a3afbf"/>'
+    + '<rect x="-30" y="36" width="84" height="14" rx="7" fill="#a3afbf"/>'
+    + '<rect x="54" y="-11" width="150" height="22" rx="11" fill="#8c99a8"/>'
+    + '<circle cx="190" cy="0" r="5" class="wr-hole"/></g></g></g>' + ticks()),
+  warp: () => scene(nutSvg(PATINA)),
+  minimal: () => scene(nutSvg(PATINA)),
+};
+
+/** Соты на весь экран: каждая ячейка знает, далеко ли она от центра и куда ей лететь. */
+function hexField() {
+  const w = innerWidth, hh = innerHeight, R = 34, dx = R * 1.5, dy = R * Math.sqrt(3);
+  const cx = w / 2, cy = hh / 2, max = Math.hypot(cx, cy);
+  const hex = [0, 60, 120, 180, 240, 300].map((a) => `${(Math.cos(a * Math.PI / 180) * (R - 3)).toFixed(1)},${(Math.sin(a * Math.PI / 180) * (R - 3)).toFixed(1)}`).join(' ');
+  let cells = '';
+  for (let i = -1; i * dx < w + R; i++) {
+    for (let j = -1; j * dy < hh + R; j++) {
+      const x = i * dx, y = j * dy + (i % 2 ? dy / 2 : 0);
+      const d = Math.hypot(x - cx, y - cy) / max;
+      const tone = (i * 7 + j * 13) % 9 === 0 ? ' tone' : '';
+      // сдвиг — у обёртки: собственный transform ячейки занят анимацией
+      cells += `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><polygon class="cell${tone}" points="${hex}" style="--d:${d.toFixed(3)};--tx:${(cx - x).toFixed(0)}px;--ty:${(cy - y).toFixed(0)}px"/></g>`;
+    }
+  }
+  return `<svg class="field" viewBox="0 0 ${w} ${hh}" aria-hidden="true">${cells}</svg>`;
+}
 
 /** Звёзды летят навстречу — рисуем на холсте, пока идёт заставка. */
 function warpStars(canvas, until) {
@@ -3719,16 +3828,17 @@ let splashRun = 0;
 /** Играет заставку; preview — показ из параметров, тогда Rust не трогаем. */
 function playSplash(kind, preview = false) {
   const box = $('#splash');
+  if (!SPLASHES[kind] && kind !== 'off') kind = SPLASH_DEFAULT;
   const info = SPLASHES[kind];
   if (!info) { if (!preview) send('splash_done'); return; }
   box.className = 'show s-' + kind;
-  const title = h('div', { class: 'stitle' }, ...[...'Alloy'].map((ch, i) =>
-    h('span', { style: `--i:${i}` }, ch === ' ' ? ' ' : ch)));
-  box.replaceChildren(
-    h('div', { class: 'sbg' }, h('i'), h('i'), h('i')),
-    kind === 'warp' ? h('canvas', { class: 'swarp' }) : '',
-    h('div', { class: 'scenter' }, h('div', { class: 'slogo' }), title, h('div', { class: 'sbar' }, h('i'))));
-  box.querySelector('.slogo').innerHTML = LOGO;
+  const title = h('div', { class: 'stitle' }, ...[...'Alloy'].map((ch, i) => h('span', { style: `--i:${i}` }, ch)));
+  const logo = h('div', { class: 'slogo' });
+  logo.innerHTML = SPLASH_SCENES[kind]();
+  const bg = h('div', { class: 'sbg' });
+  if (kind === 'hexgrid') bg.innerHTML = hexField();
+  box.replaceChildren(bg, kind === 'warp' ? h('canvas', { class: 'swarp' }) : '',
+    h('div', { class: 'scenter' }, logo, title, h('div', { class: 'sbar' }, h('i'))));
   if (kind === 'warp') warpStars(box.querySelector('canvas'), performance.now() + info.ms + 600);
   let done = false;
   const run = ++splashRun;
@@ -3744,7 +3854,7 @@ function playSplash(kind, preview = false) {
       if (run !== splashRun) return;
       box.className = '';
       box.replaceChildren();
-    }, 480);
+    }, 460);
   };
   box.onmousedown = finish;
   addEventListener('keydown', finish, true);
@@ -3753,12 +3863,19 @@ function playSplash(kind, preview = false) {
 
 function splashSetting() {
   const show = h('button', { class: 'text-btn outline', onclick: () => playSplash(S.settings.splash, true) }, 'Показать');
-  // без заставки показывать нечего
-  settingsUpdaters.push(() => { show.disabled = !SPLASHES[S.settings.splash]; });
-  return setting('Заставка при запуске', 'Короткая анимация, пока открываются вкладки. Щелчок или клавиша пропускают её',
-    segmented([...Object.entries(SPLASHES).map(([id, s]) => [id, s.name]), ['off', 'Без заставки']],
-      () => S.settings.splash, (value) => { set('splash', value); if (value !== 'off') playSplash(value, true); }),
-    show);
+  const options = [...Object.entries(SPLASHES).map(([id, s]) => [id, s.name]), ['off', 'Без заставки']];
+  const chips = options.map(([id, name]) => h('button', {
+    class: 'setcat',
+    onclick: () => { set('splash', id); if (id !== 'off') playSplash(id, true); },
+  }, name));
+  settingsUpdaters.push(() => {
+    const current = SPLASHES[S.settings.splash] || S.settings.splash === 'off' ? S.settings.splash : SPLASH_DEFAULT;
+    chips.forEach((chip, i) => chip.classList.toggle('on', options[i][0] === current));
+    show.disabled = current === 'off';
+  });
+  return h('div', {},
+    setting('Заставка при запуске', 'Короткая анимация, пока открываются вкладки. Щелчок или клавиша пропускают её', show),
+    h('div', { class: 'splash-picks' }, ...chips));
 }
 
 if (BOOT.splash && BOOT.splash !== 'off') {

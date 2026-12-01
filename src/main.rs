@@ -2642,7 +2642,7 @@ impl App {
                 let allowed: &[&str] = match key {
                     "motion" => &["smooth", "fast", "bouncy", "off"],
                     "tile_size" => &["s", "m", "l"],
-                    "splash" => &["compass", "aurora", "warp", "minimal", "off"],
+                    "splash" => &["oxidize", "screw", "blueprint", "alloy", "stamp", "hexgrid", "wrench", "warp", "minimal", "off"],
                     "bar_style" => &["classic", "compact", "floating", "vertical", "island"],
                     _ => &["clock", "minimal", "tiles", "greeting"],
                 };
