@@ -968,9 +968,12 @@ fn build_ui(
             }
             if path == "/backdrop.jpg" {
                 let bytes = BACKDROP.lock().map(|b| b.clone()).unwrap_or_default();
+                // интерфейс читает яркость снимка (цвет текста под стеклом) — для холста нужен CORS;
+                // адрес rb.localhost обслуживает только окно интерфейса, сайтам он недоступен
                 if let Ok(response) = wry::http::Response::builder()
                     .header("Content-Type", "image/jpeg")
                     .header("Cache-Control", "no-store")
+                    .header("Access-Control-Allow-Origin", "*")
                     .body(std::borrow::Cow::Owned(bytes))
                 {
                     responder.respond(response);

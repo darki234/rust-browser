@@ -1749,6 +1749,17 @@ body.glass :is(#chrome, #hub, .menu, #sheet, #findbar) {
   --surface-2: var(--glass-surface-2);
   --bg: var(--glass-bg);
 }
+/* цвет текста под стеклом: над светлым местом страницы — тёмный, над тёмным — светлый (ставит app.js) */
+[data-ink="dark"] {
+  --text: #15161a; --muted: rgba(0, 0, 0, .62); --faint: rgba(0, 0, 0, .5);
+  --border: rgba(0, 0, 0, .12); --hover: rgba(0, 0, 0, .06); --press: rgba(0, 0, 0, .1);
+  color: var(--text);
+}
+[data-ink="light"] {
+  --text: #f4f5f8; --muted: rgba(255, 255, 255, .7); --faint: rgba(255, 255, 255, .56);
+  --border: rgba(255, 255, 255, .13); --hover: rgba(255, 255, 255, .08); --press: rgba(255, 255, 255, .14);
+  color: var(--text);
+}
 /* новая вкладка: обои видны сквозь поиск, плитки и виджеты */
 body.glass #start { --surface: var(--glass-surface); --surface-2: var(--glass-surface-2); }
 body.glass #start :is(.searchbox, .tile, .widget, .wpicker, .wadd, #enginemenu) { backdrop-filter: blur(18px); }

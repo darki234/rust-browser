@@ -1967,6 +1967,71 @@ function requestLayer(kind) {
   });
 }
 
+// ---------- цвет текста под стеклом ----------
+// Под прозрачными окнами лежит снимок страницы, а страница редко одного цвета. Для каждой плашки
+// (строки, карточки, пункта меню) считаем, насколько светло за ней с учётом цвета самого стекла,
+// и ставим тёмный или светлый текст: над белым — чёрный, над тёмным — белый.
+el.backdrop.crossOrigin = 'anonymous';
+let inkMap = null; // яркость снимка, уменьшенного до 96 точек в ширину
+function buildInkMap() {
+  inkMap = null;
+  const img = el.backdrop;
+  if (!img.classList.contains('show') || !img.naturalWidth) return;
+  const w = 96, hgt = Math.max(1, Math.round(96 * img.naturalHeight / img.naturalWidth));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = hgt;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  try {
+    ctx.drawImage(img, 0, 0, w, hgt);
+    const px = ctx.getImageData(0, 0, w, hgt).data;
+    const lum = new Float32Array(w * hgt);
+    for (let i = 0; i < lum.length; i++) lum[i] = (0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]) / 255;
+    inkMap = { w, h: hgt, lum };
+  } catch (e) { /* снимок недоступен — остаются цвета темы */ }
+}
+/** Средняя яркость снимка под прямоугольником экрана; null — снимка там нет. */
+function lumUnder(rect) {
+  const b = el.backdrop.getBoundingClientRect();
+  if (!inkMap || !b.width || !b.height) return null;
+  const clamp = (v, max) => Math.max(0, Math.min(max - 1, v));
+  const x0 = clamp(Math.floor((rect.left - b.left) / b.width * inkMap.w), inkMap.w);
+  const x1 = clamp(Math.ceil((rect.right - b.left) / b.width * inkMap.w), inkMap.w);
+  const y0 = clamp(Math.floor((rect.top - b.top) / b.height * inkMap.h), inkMap.h);
+  const y1 = clamp(Math.ceil((rect.bottom - b.top) / b.height * inkMap.h), inkMap.h);
+  if (rect.bottom < b.top || rect.top > b.bottom) return null;
+  let sum = 0, n = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { sum += inkMap.lum[y * inkMap.w + x]; n++; }
+  return n ? sum / n : null;
+}
+let inkQueued = false;
+function applyInk() {
+  if (inkQueued) return;
+  inkQueued = true;
+  requestAnimationFrame(() => {
+    inkQueued = false;
+    const glass = document.body.classList.contains('glass') && !!inkMap;
+    // насколько плотное стекло: 0 — полностью прозрачное; плашки внутри окна плотнее самого окна
+    const a = Math.max(0, Math.min(1, (100 - (S.settings.glass || 0)) / 100));
+    const tint = S.dark ? 0.1 : 0.96; // яркость цвета самого стекла
+    const blocks = [$('#hubnav'), $('#hubhead'), ...el.hublist.querySelectorAll(':scope > *, .card > .set, .card > h2, .tasksum > div, .row'), ...el.menu.children];
+    for (const node of blocks) {
+      if (!node) continue;
+      if (!glass) { delete node.dataset.ink; continue; }
+      const r = node.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const under = lumUnder(r);
+      if (under === null) { delete node.dataset.ink; continue; }
+      const dense = node.closest('.card, .tasksum, #hubnav') ? 1 - (1 - a) * (1 - a * 0.6) : a;
+      const seen = dense * tint + (1 - dense) * under;
+      node.dataset.ink = seen > 0.56 ? 'dark' : 'light';
+    }
+  });
+}
+el.backdrop.addEventListener('load', () => { buildInkMap(); applyInk(); });
+el.hublist.addEventListener('scroll', applyInk, { passive: true });
+addEventListener('resize', applyInk);
+
 // снимок раскодирован — слой можно показывать без пустой вспышки
 let backdropReady = Promise.resolve();
 function setBackdrop(url) {
@@ -1990,6 +2055,7 @@ async function overlayReady() {
 }
 
 function overlayVisible() {
+  applyInk(); // окно уже на экране — у плашек есть размеры
   const resolve = readyResolve;
   readyResolve = null;
   if (resolve) resolve();
@@ -2065,6 +2131,7 @@ async function showMenu(kind, nodes, place) {
   el.menu.style.maxHeight = Math.max(120, innerHeight - el.menu.offsetTop - 8) + 'px';
   el.menu.focus();
   reportHubShape();
+  applyInk();
 }
 
 function closeMenu() {
@@ -2353,7 +2420,7 @@ function reportHubShape() {
   hubShapeKey = key;
   send('hub_shape', { parts });
 }
-el.hub.addEventListener('animationend', reportHubShape);
+el.hub.addEventListener('animationend', () => { reportHubShape(); applyInk(); });
 addEventListener('resize', () => requestAnimationFrame(reportHubShape));
 new MutationObserver(reportHubShape).observe($('#toast'), { attributes: true, attributeFilter: ['class'] });
 new MutationObserver(reportHubShape).observe(el.menu, { attributes: true, attributeFilter: ['class'] });
@@ -2908,6 +2975,7 @@ function taskRows() {
 
 function renderHubList(animate) {
   if (!hubSection) return;
+  applyInk(); // после отрисовки: строки могли смениться
   if (hubSection === 'tasks') {
     const key = 'tasks|' + el.hubq.value + '|' + JSON.stringify(tasksData);
     if (key === hubKey) return;
