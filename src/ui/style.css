@@ -1981,7 +1981,7 @@ body.glass.start #widgets { top: var(--bar-h); left: var(--side-w, 0px); }
   animation: s-show .25s var(--ease) backwards;
 }
 body.wall-contrast .widget { background: color-mix(in srgb, var(--surface) 88%, transparent); }
-.whead { display: flex; align-items: center; gap: 2px; min-height: 26px; cursor: grab; }
+.whead { display: flex; align-items: center; gap: 2px; min-height: 26px; cursor: grab; user-select: none; touch-action: none; }
 .wtitle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; overflow: hidden; color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 .wtitle svg { flex: none; }
 .wbtn { width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--muted); opacity: 0; transition: opacity .15s, background .15s; }
@@ -1995,14 +1995,17 @@ body.wall-contrast .widget { background: color-mix(in srgb, var(--surface) 88%, 
   min-height: 44px;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   padding: 0 16px;
-  border: 1px dashed var(--border); border-radius: 16px;
-  background: none; color: var(--muted); font: inherit;
-  transition: background .15s, color .15s, border-color .15s;
+  border: 1px solid var(--border); border-radius: 14px;
+  /* как кнопка обоев в правом нижнем углу: своя подложка, видна на любых обоях */
+  background: color-mix(in srgb, var(--surface) 60%, transparent); color: var(--muted); font: inherit;
+  opacity: .8;
+  transition: opacity .15s, color .15s;
 }
-.wadd:hover { background: var(--hover); color: var(--text); border-color: var(--press); }
-.wadd { position: absolute; left: 20px; bottom: 20px; }
+.wadd:hover { opacity: 1; color: var(--text); }
+.wadd { position: absolute; left: 18px; bottom: 14px; }
+body[data-wall="image"] .wadd { color: #fff; background: rgba(0, 0, 0, .3); border-color: rgba(255, 255, 255, .2); }
 .wpicker {
-  position: absolute; left: 20px; bottom: 74px;
+  position: absolute; left: 18px; bottom: 68px;
   display: grid; padding: 6px; min-width: 200px;
   border: 1px solid var(--border); border-radius: 14px;
   background: var(--surface); box-shadow: var(--shadow);

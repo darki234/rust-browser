@@ -1583,7 +1583,7 @@ function renderWidgets() {
   const want = [...nodes, widgetAdd];
   const have = [...box.children].filter((n) => !n.classList.contains('wpicker'));
   if (want.length !== have.length || want.some((n, i) => n !== have[i])) box.replaceChildren(...want);
-  box.classList.toggle('empty', !widgets.length);
+  box.classList.toggle('no-widgets', !widgets.length); // не «empty»: тот класс у пустых списков (высота 70%)
   placeWidgets();
 }
 
@@ -1625,11 +1625,12 @@ function widgetFrame(w, title, body, extra = []) {
     ...extra,
     h('button', { class: 'wbtn wsize', title: w.wide ? 'Сделать узким' : 'Сделать широким', onclick: () => { patchWidget(w.id, { wide: !w.wide }); saveWidgets(true); renderWidget(w); renderWidgets(); } }, icon(w.wide ? 'shrink' : 'expand', 14)),
     h('button', { class: 'wbtn', title: 'Убрать виджет', onclick: () => removeWidget(w.id) }, icon('x', 14)));
-  const node = h('section', { class: 'widget w-' + w.kind + (w.wide ? ' wide' : ''), draggable: 'true' }, head, body);
+  const node = h('section', { class: 'widget w-' + w.kind + (w.wide ? ' wide' : '') }, head, body);
   node.dataset.id = w.id;
   // за заголовок виджет тянут в любое место новой вкладки
   head.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || event.target.closest('button, input')) return;
+    event.preventDefault(); // без выделения текста и системного перетаскивания
     const box = $('#widgets');
     const [x0, y0, l0, t0] = [event.clientX, event.clientY, node.offsetLeft, node.offsetTop];
     try { head.setPointerCapture(event.pointerId); } catch (e) { /* указатель уже отпущен */ }
