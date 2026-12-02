@@ -1741,6 +1741,17 @@ body.glass #hubnav, body.glass .card { background: var(--glass-surface-2); }
 }
 /* в режиме стекла полоса разделов такая же прозрачная, как само окно */
 body.glass .setcats { background: transparent; backdrop-filter: blur(16px); }
+/* «Прозрачность» — для всего, а не только для самих окон: карточки, плашки, строки, поля и кнопки
+   внутри панелей, меню и библиотеки берут цвета той же прозрачности вместо сплошных */
+body.glass { --glass-bg: color-mix(in srgb, var(--bg) var(--glass-a), transparent); }
+body.glass :is(#chrome, #hub, .menu, #sheet, #findbar) {
+  --surface: var(--glass-surface-2);
+  --surface-2: var(--glass-surface-2);
+  --bg: var(--glass-bg);
+}
+/* новая вкладка: обои видны сквозь поиск, плитки и виджеты */
+body.glass #start { --surface: var(--glass-surface); --surface-2: var(--glass-surface-2); }
+body.glass #start :is(.searchbox, .tile, .widget, .wpicker, .wadd, #enginemenu) { backdrop-filter: blur(18px); }
 .setcat {
   height: 32px;
   padding: 0 14px;
@@ -1936,26 +1947,15 @@ body.glass .setcats { background: transparent; backdrop-filter: blur(16px); }
 .splash-picks { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 14px; }
 
 /* ---------- виджеты новой вкладки ---------- */
-/* колонка у левого края: часы, поиск и плитки остаются по центру, как без виджетов */
-#widgets {
-  position: absolute;
-  z-index: 2;
-  top: 20px;
-  left: 20px;
-  bottom: 20px;
-  width: 300px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-body.glass.start #widgets { top: calc(var(--bar-h) + 20px); left: calc(var(--side-w, 0px) + 20px); }
-#widgets .widget { flex: none; }
-/* центр страницы сдвигается вправо ровно на колонку — часы и поиск не заходят под виджеты */
-body.start:has(#widgets .widget) .start-inner { padding-left: 340px; }
-body.glass.start:has(#widgets .widget) .start-inner { padding-left: calc(var(--side-w, 0px) + 340px); }
-#widgets .wsize { display: none; }
+/* Виджеты лежат поверх новой вкладки там, куда их поставили (left/top задаёт app.js),
+   и не двигают часы, поиск и плитки. Сам слой щелчки не ловит — только виджеты на нём. */
+#widgets { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
+body.glass.start #widgets { top: var(--bar-h); left: var(--side-w, 0px); }
+#widgets > * { pointer-events: auto; }
+#widgets .widget { position: absolute; width: 300px; }
+#widgets .widget.wide { width: 420px; }
+#widgets .widget.moving { z-index: 3; opacity: .92; cursor: grabbing; }
+#widgets .widget.moving .whead { cursor: grabbing; }
 .widget {
   display: flex;
   flex-direction: column;
@@ -1969,7 +1969,6 @@ body.glass.start:has(#widgets .widget) .start-inner { padding-left: calc(var(--s
   text-align: left;
   animation: s-show .25s var(--ease) backwards;
 }
-.widget.dragging { opacity: .4; }
 body.wall-contrast .widget { background: color-mix(in srgb, var(--surface) 88%, transparent); }
 .whead { display: flex; align-items: center; gap: 2px; min-height: 26px; cursor: grab; }
 .wtitle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; overflow: hidden; color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
@@ -1990,9 +1989,9 @@ body.wall-contrast .widget { background: color-mix(in srgb, var(--surface) 88%, 
   transition: background .15s, color .15s, border-color .15s;
 }
 .wadd:hover { background: var(--hover); color: var(--text); border-color: var(--press); }
-.wadd { flex: none; align-self: flex-start; }
+.wadd { position: absolute; left: 20px; bottom: 20px; }
 .wpicker {
-  flex: none; align-self: flex-start;
+  position: absolute; left: 20px; bottom: 74px;
   display: grid; padding: 6px; min-width: 200px;
   border: 1px solid var(--border); border-radius: 14px;
   background: var(--surface); box-shadow: var(--shadow);
@@ -2052,12 +2051,6 @@ body.wall-contrast .widget { background: color-mix(in srgb, var(--surface) 88%, 
 .wpresets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .wpresets .setcat { height: 28px; padding: 0 10px; font-size: 12.5px; }
 body.nt-minimal #widgets { display: none; }
-/* окно узкое — колонке слева нет места: виджеты под плитками, по центру */
-@media (max-width: 1200px) {
-  body.start:has(#widgets .widget) .start-inner, body.glass.start:has(#widgets .widget) .start-inner { padding-left: 24px; }
-  #widgets { position: static; width: min(760px, calc(100% - 48px)); margin: 0 auto 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); overflow: visible; }
-  body.start #start:has(#widgets .widget) { overflow-y: auto; }
-}
 
 /* ---------- пароли ---------- */
 #pwkey { display: none; color: var(--muted); }

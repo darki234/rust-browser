@@ -1584,6 +1584,7 @@ function renderWidgets() {
   const have = [...box.children].filter((n) => !n.classList.contains('wpicker'));
   if (want.length !== have.length || want.some((n, i) => n !== have[i])) box.replaceChildren(...want);
   box.classList.toggle('empty', !widgets.length);
+  placeWidgets();
 }
 
 function openWidgetPicker(anchor) {
@@ -1626,29 +1627,29 @@ function widgetFrame(w, title, body, extra = []) {
     h('button', { class: 'wbtn', title: 'Убрать виджет', onclick: () => removeWidget(w.id) }, icon('x', 14)));
   const node = h('section', { class: 'widget w-' + w.kind + (w.wide ? ' wide' : ''), draggable: 'true' }, head, body);
   node.dataset.id = w.id;
-  node.addEventListener('dragstart', (event) => {
-    if (event.target.closest('input, textarea')) { event.preventDefault(); return; }
-    node.classList.add('dragging');
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/rb-widget', w.id);
-  });
-  node.addEventListener('dragend', () => node.classList.remove('dragging'));
-  node.addEventListener('dragover', (event) => {
-    if (!event.dataTransfer.types.includes('text/rb-widget')) return;
-    event.preventDefault();
-    const dragged = $('#widgets .widget.dragging');
-    if (!dragged || dragged === node) return;
-    const r = node.getBoundingClientRect();
-    // в колонке виджеты идут сверху вниз, в узком окне — сеткой
-    const column = getComputedStyle($('#widgets')).flexDirection === 'column' && getComputedStyle($('#widgets')).display === 'flex';
-    const after = column ? event.clientY > r.top + r.height / 2 : event.clientX > r.left + r.width / 2;
-    node.parentNode.insertBefore(dragged, after ? node.nextSibling : node);
-  });
-  node.addEventListener('drop', (event) => {
-    event.preventDefault();
-    const order = [...$('#widgets').querySelectorAll('.widget')].map((n) => n.dataset.id);
-    widgets.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-    saveWidgets(true);
+  // за заголовок виджет тянут в любое место новой вкладки
+  head.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || event.target.closest('button, input')) return;
+    const box = $('#widgets');
+    const [x0, y0, l0, t0] = [event.clientX, event.clientY, node.offsetLeft, node.offsetTop];
+    try { head.setPointerCapture(event.pointerId); } catch (e) { /* указатель уже отпущен */ }
+    node.classList.add('moving');
+    const move = (ev) => {
+      node.style.left = Math.max(8, Math.min(box.clientWidth - node.offsetWidth - 8, l0 + ev.clientX - x0)) + 'px';
+      node.style.top = Math.max(8, Math.min(box.clientHeight - node.offsetHeight - 8, t0 + ev.clientY - y0)) + 'px';
+    };
+    const up = () => {
+      head.removeEventListener('pointermove', move);
+      head.removeEventListener('pointerup', up);
+      head.removeEventListener('pointercancel', up);
+      node.classList.remove('moving');
+      // место — долями окна: при другом размере виджет остаётся там же по смыслу
+      patchWidget(w.id, { pos: { x: node.offsetLeft / box.clientWidth, y: node.offsetTop / box.clientHeight } });
+      saveWidgets(true);
+    };
+    head.addEventListener('pointermove', move);
+    head.addEventListener('pointerup', up);
+    head.addEventListener('pointercancel', up);
   });
   return node;
 }
@@ -1659,9 +1660,51 @@ function renderWidget(w) {
   const node = build(w);
   const old = widgetNodes.get(w.id);
   widgetNodes.set(w.id, node);
-  if (old?.isConnected) old.replaceWith(node);
+  if (old?.isConnected) {
+    node.style.animation = 'none'; // обновление содержимого (таймер — каждую секунду) — без появления заново
+    node.style.left = old.style.left;
+    node.style.top = old.style.top;
+    old.replaceWith(node);
+    requestAnimationFrame(placeWidgets); // высота могла измениться
+  }
   return node;
 }
+
+/** Ставит виджеты на их места; у нового места ещё нет — ищем свободное, начиная с левого верхнего угла. */
+function placeWidgets() {
+  const box = $('#widgets');
+  const W = box.clientWidth, H = box.clientHeight;
+  if (!W || !H || !widgets) return;
+  const taken = [];
+  const put = (w, node) => {
+    const left = Math.max(8, Math.min(W - node.offsetWidth - 8, w.pos.x * W));
+    const top = Math.max(8, Math.min(H - node.offsetHeight - 8, w.pos.y * H));
+    node.style.left = left + 'px';
+    node.style.top = top + 'px';
+    taken.push([left, top, node.offsetWidth, node.offsetHeight]);
+  };
+  const free = (nw, nh) => {
+    const clash = (x, y) => taken.some(([l, tp, w2, h2]) => x < l + w2 + 12 && l < x + nw + 12 && y < tp + h2 + 12 && tp < y + nh + 12);
+    for (let x = 20; x + nw <= W - 8; x += nw + 16) {
+      for (let y = 20; y + nh <= H - 80; y += 12) if (!clash(x, y)) return { x: x / W, y: y / H };
+    }
+    return { x: 20 / W, y: 20 / H };
+  };
+  let changed = false;
+  for (const w of widgets) {
+    const node = widgetNodes.get(w.id);
+    if (node?.isConnected && w.pos) put(w, node);
+  }
+  for (const w of widgets) {
+    const node = widgetNodes.get(w.id);
+    if (!node?.isConnected || w.pos) continue;
+    w.pos = free(node.offsetWidth, node.offsetHeight);
+    changed = true;
+    put(w, node);
+  }
+  if (changed) saveWidgets();
+}
+addEventListener('resize', () => requestAnimationFrame(placeWidgets));
 
 // ----- погода -----
 const WMO = [
