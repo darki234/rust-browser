@@ -2409,7 +2409,9 @@ function reportHubShape() {
   const hubOpen = hubSection && layerKind === 'hub' && !menuKind && el.layer.classList.contains('open');
   // меню (три точки, меню вкладки…) — по его настоящему месту, без анимации появления (scale)
   const menuOpen = menuKind && layerKind === 'menu' && el.menu.classList.contains('open') && !el.menu.classList.contains('closing');
-  if (hubOpen || menuOpen) {
+  // заставка (показ из параметров) идёт на всё окно — без выреза
+  const splash = $('#splash').classList.contains('show');
+  if ((hubOpen || menuOpen) && !splash) {
     parts = [...(chromeShape()?.parts || [rect(el.chrome)])];
     if (hubOpen) parts.push(rect(el.hub, 18));
     if (menuOpen) parts.push(cut(el.menu.offsetLeft, el.menu.offsetTop, el.menu.offsetWidth, el.menu.offsetHeight, parseFloat(getComputedStyle(el.menu).borderTopLeftRadius) || 0));
@@ -4439,6 +4441,7 @@ function playSplash(kind, preview = false) {
   const info = SPLASHES[kind];
   if (!info) { if (!preview) send('splash_done'); return; }
   box.className = 'show s-' + kind;
+  reportHubShape(); // если заставку показывают из параметров — на время на всё окно
   const title = h('div', { class: 'stitle' }, ...[...'Alloy'].map((ch, i) => h('span', { style: `--i:${i}` }, ch)));
   const logo = h('div', { class: 'slogo' });
   logo.innerHTML = SPLASH_SCENES[kind]();
@@ -4463,6 +4466,7 @@ function playSplash(kind, preview = false) {
       if (run !== splashRun) return;
       box.className = '';
       box.replaceChildren();
+      reportHubShape();
     }, 460);
   };
   box.onmousedown = finish;

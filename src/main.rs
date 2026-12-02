@@ -1247,7 +1247,11 @@ impl App {
             && !self.splash
             && !self.is_fullscreen()
             && side == 0.0;
-        let hub = self.hub_shape.clone().filter(|_| self.overlay == Overlay::Full && !self.splash && !self.is_fullscreen());
+        // вырез по библиотеке и меню — только когда под ними живая страница: новая вкладка и
+        // выгруженная вкладка — это сам интерфейс, в вырезе было бы пусто
+        let hub = self.hub_shape.clone().filter(|_| {
+            self.overlay == Overlay::Full && !self.splash && !self.is_fullscreen() && self.active_webview().is_some() && !on_start_page
+        });
         let mut parts: Option<Vec<[f64; 5]>> = match (&self.chrome_float, floating) {
             _ if hub.is_some() => hub,
             (Some((_, parts)), true) => Some(parts.clone()),

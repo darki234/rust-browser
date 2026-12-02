@@ -1740,7 +1740,8 @@ body.glass #hubnav, body.glass .card { background: var(--glass-surface-2); }
   background: var(--surface);
 }
 /* в режиме стекла полоса разделов такая же прозрачная, как само окно */
-body.glass .setcats { background: transparent; backdrop-filter: blur(16px); }
+/* при прозрачности полоса разделов не прилипает: своё стекло поверх стекла окна давало тёмный прямоугольник */
+body.glass .setcats { position: static; background: transparent; }
 /* «Прозрачность» — для всего, а не только для самих окон: карточки, плашки, строки, поля и кнопки
    внутри панелей, меню и библиотеки берут цвета той же прозрачности вместо сплошных */
 body.glass { --glass-bg: color-mix(in srgb, var(--bg) var(--glass-a), transparent); }
