@@ -743,7 +743,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.autofill = autofill::Profile::load(&stored_autofill);
     // аккаунт: первая синхронизация — сразу после запуска, когда окно уже на экране
     if !app.inprivate {
-        let account: sync::Account = app.store.read_named("account.json");
+        let mut account: sync::Account = app.store.read_named("account.json");
+        account.prune_peers(None, unix_now()); // дубли одного телефона, набравшиеся раньше
         app.sent_tabs = app.store.read_named("sent_tabs.json");
         app.sent_handled = app.store.read_named("sent_handled.json");
         // старый аккаунт через папку OneDrive (без номера связки) больше не используется
@@ -2843,6 +2844,12 @@ impl App {
                 self.widgets = list.clone();
                 self.store.write_named("widgets.json", &self.widgets);
                 self.dirty = true;
+            }
+            // QR-код на страницу загрузки мобильной версии (последний выпуск на GitHub)
+            "mobile_qr" => {
+                let url = format!("https://github.com/{}/releases/latest", installer::REPO);
+                let svg = sync::qr_svg(&url);
+                let _ = self.ui.evaluate_script(&format!("ui.mobileQr({})", json!({ "url": url, "svg": svg })));
             }
             "widget_fetch" => {
                 let (id, kind) = (text("id"), text("kind"));
@@ -6018,6 +6025,7 @@ impl App {
             acc.bases.insert(peer, hashes);
             let name = if remote.device.is_empty() { "Телефон".to_string() } else { remote.device.clone() };
             acc.peers.insert(remote.id.clone(), sync::Peer { name, seen: unix_now(), time: remote.time });
+            acc.prune_peers(Some(&remote.id), unix_now());
             acc.synced = unix_now();
         }
         self.save_account();

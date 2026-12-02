@@ -2889,7 +2889,7 @@ const SETTINGS_CATS = [
         })())),
   ]],
   ['ext', 'Расширения', () => extensionsCards()],
-  ['account', 'Синхронизация', () => [...accountCards(), importCard()]],
+  ['account', 'Синхронизация', () => [mobileCard(), ...accountCards(), importCard()]],
   ['keys', 'Клавиши', () => keysCards()],
 ];
 
@@ -3089,6 +3089,7 @@ window.addEventListener('contextmenu', (event) => {
 window.ui = {
   setState,
   widgetData,
+  mobileQr: (info) => { mobileQrInfo = info; settingsUpdaters.forEach((update) => update()); },
   setSuggestions,
   setFix,
   setHistory,
@@ -3448,6 +3449,21 @@ const SYNCED = [
   ['gear', 'Параметры, темы, цвета и обои'], ['star', 'Избранное'], ['clock', 'Журнал'],
   ['key', 'Пароли'], ['puzzle', 'Расширения'], ['zoom', 'Масштаб сайтов'], ['file', 'Заметки'],
 ];
+
+// QR-код: навести камеру телефона — откроется страница загрузки Alloy для Android
+let mobileQrInfo = null; // { url, svg } — присылает Rust
+function mobileCard() {
+  const qr = h('div', { class: 'sync-qr' });
+  const open = h('button', { class: 'text-btn outline', onclick: () => mobileQrInfo && send('open', { url: mobileQrInfo.url }) }, 'Открыть страницу');
+  if (!mobileQrInfo) send('mobile_qr');
+  settingsUpdaters.push(() => { if (mobileQrInfo && !qr.firstChild) qr.innerHTML = mobileQrInfo.svg; });
+  return h('div', { class: 'card' }, h('h2', {}, 'Alloy на телефоне'),
+    h('div', { class: 'mobile-qr' }, qr,
+      h('div', {},
+        h('b', {}, 'Отсканируйте камерой телефона'),
+        h('p', {}, 'Откроется страница последней версии. Скачайте файл Alloy с окончанием .apk и установите его — Android спросит разрешение на установку из браузера.'),
+        open)));
+}
 
 function accountCards() {
   const a = S.account || {};

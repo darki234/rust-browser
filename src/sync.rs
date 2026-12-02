@@ -58,6 +58,35 @@ pub struct Account {
     pub peers: BTreeMap<String, Peer>,
 }
 
+impl Account {
+    /// Один и тот же телефон после переустановки или повторного сканирования QR приходит
+    /// под новым номером — и в списке появлялся дважды. Старые записи с тем же именем убираем
+    /// (вместе с их отпечатками), если они давно не выходили на связь: два одинаковых телефона,
+    /// которые оба на связи, остаются оба. `keep` — номер того, кто пришёл только что.
+    pub fn prune_peers(&mut self, keep: Option<&str>, now: u64) {
+        let newest: BTreeMap<String, (u64, String)> = self.peers.iter().fold(BTreeMap::new(), |mut best, (id, p)| {
+            let entry = best.entry(p.name.clone()).or_insert((p.seen, id.clone()));
+            if p.seen > entry.0 || keep == Some(id.as_str()) {
+                *entry = (if keep == Some(id.as_str()) { u64::MAX } else { p.seen }, id.clone());
+            }
+            best
+        });
+        let stale: Vec<String> = self
+            .peers
+            .iter()
+            .filter(|(id, p)| {
+                let winner = &newest[&p.name].1;
+                *id != winner && now.saturating_sub(p.seen) > 10 * 60
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            self.peers.remove(&id);
+            self.bases.remove(&format!("peer:{id}"));
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct WebDav {
     pub url: String,
@@ -574,6 +603,23 @@ pub fn merge_objects(remote: &Value, local: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn same_phone_twice_is_listed_once() {
+        let peer = |name: &str, seen: u64| Peer { name: name.into(), seen, time: 0 };
+        let mut account = Account::default();
+        account.peers.insert("old".into(), peer("realme RMX5010", 1_000));
+        account.peers.insert("new".into(), peer("realme RMX5010", 5_000));
+        account.peers.insert("other".into(), peer("Pixel 8", 1_000));
+        account.bases.insert("peer:old".into(), Default::default());
+        account.prune_peers(Some("new"), 10_000);
+        assert_eq!(account.peers.keys().collect::<Vec<_>>(), vec!["new", "other"]);
+        assert!(!account.bases.contains_key("peer:old"));
+        // два одинаковых телефона, оба на связи прямо сейчас, — оба остаются
+        account.peers.insert("twin".into(), peer("realme RMX5010", 9_900));
+        account.prune_peers(Some("new"), 10_000);
+        assert_eq!(account.peers.len(), 3);
+    }
+
     use super::*;
     use serde_json::json;
 
