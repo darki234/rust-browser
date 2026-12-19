@@ -2360,6 +2360,11 @@ function openTabMenu(id, x, y) {
   const tab = S.tabs.find((t) => t.id === id);
   if (!tab) return;
   const index = S.tabs.indexOf(tab);
+  // закреплённые и обычные вкладки не смешиваются — сосед по перестановке должен быть из той же половины
+  const prev = S.tabs[index - 1];
+  const next = S.tabs[index + 1];
+  const canLeft = !!prev && prev.pinned === !!tab.pinned;
+  const canRight = !!next && next.pinned === !!tab.pinned;
   const nodes = [
     item({ icon: 'plus', label: 'Новая вкладка', kb: 'Ctrl+T', onClick: () => send('new_tab') }),
     sep(),
@@ -2367,6 +2372,8 @@ function openTabMenu(id, x, y) {
     item({ icon: 'copy', label: 'Дублировать', disabled: tab.start, onClick: () => send('duplicate', { id }) }),
     item({ icon: 'forward', label: 'Отправить на телефон', disabled: tab.start, onClick: () => send('send_to_phone', { id }) }),
     item({ icon: 'pin', label: tab.pinned ? 'Открепить вкладку' : 'Закрепить вкладку', onClick: () => send('pin', { id }) }),
+    item({ icon: 'back', label: 'Переместить левее', disabled: !canLeft, onClick: () => send('move_tab', { id, index: index - 1 }) }),
+    item({ icon: 'forward', label: 'Переместить правее', disabled: !canRight, onClick: () => send('move_tab', { id, index: index + 1 }) }),
     item({ icon: 'window', label: 'Переместить в новое окно', disabled: tab.start, onClick: () => send('detach', { id }) }),
     ...tabMenuExtras(tab),
     sep(),
