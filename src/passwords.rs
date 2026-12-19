@@ -239,6 +239,32 @@ fn csv_rows(text: &str) -> Vec<Vec<String>> {
     rows
 }
 
+/// Пароли в CSV, как их понимают Chrome, Edge и Firefox (заголовок name,url,username,password).
+/// Поля с запятой, кавычками или переносом строки берутся в кавычки по RFC 4180.
+pub fn csv_export(logins: impl Iterator<Item = (String, String, String)>) -> String {
+    let mut out = String::from("name,url,username,password\r\n");
+    for (url, username, password) in logins {
+        let host = display_host(&url);
+        let name = host.split(['/', ':']).next().unwrap_or(host);
+        for (i, field) in [name.to_string(), url, username, password].iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&csv_field(field));
+        }
+        out.push_str("\r\n");
+    }
+    out
+}
+
+fn csv_field(text: &str) -> String {
+    if text.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text.to_string()
+    }
+}
+
 // ---------- скрипты страницы ----------
 
 /// Встраивается во все страницы: замечает формы входа и отправку пароля.
@@ -378,6 +404,20 @@ mod tests {
         let firefox = "\"url\",\"username\",\"password\",\"httpRealm\"\n\"https://a.org\",\"amy\",\"x\ny\",\"\"\n";
         assert_eq!(parse_csv(firefox), vec![("https://a.org".into(), "amy".into(), "x\ny".into())]);
         assert!(parse_csv("a,b\n1,2\n").is_empty());
+    }
+
+    #[test]
+    fn csv_export_round_trips_through_import() {
+        let rows = vec![
+            ("https://example.com/".to_string(), "bob".to_string(), "p,a\"ss".to_string()),
+            ("https://a.org".to_string(), String::new(), "x\ny".to_string()),
+        ];
+        let text = csv_export(rows.clone().into_iter());
+        assert!(text.starts_with("name,url,username,password\r\n"));
+        assert_eq!(parse_csv(&text), rows);
+        assert_eq!(csv_field("plain"), "plain");
+        assert_eq!(csv_field("a,b"), "\"a,b\"");
+        assert_eq!(csv_field("say \"hi\""), "\"say \"\"hi\"\"\"");
     }
 
     #[test]

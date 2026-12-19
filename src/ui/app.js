@@ -654,9 +654,14 @@ function updateTab(node, tab) {
   }
 }
 
+// Перетаскивание идёт за тем указателем, которым его начали: второе касание
+// (палец, перо) не должно сбивать вкладку с места и ронять захват.
+const dragPointers = new Set();
+
 /** Плашку группы можно тянуть: переезжает вся группа целиком. Простой щелчок — свернуть. */
 function startGroupDrag(event, gid, chip) {
-  if (event.button !== 0) return;
+  if (event.button !== 0 || event.isPrimary === false || dragPointers.size) return;
+  dragPointers.add(event.pointerId);
   const vert = vertical();
   const pos = (e) => (vert ? e.clientY : e.clientX);
   const move = vert ? 'translateY' : 'translateX';
@@ -688,6 +693,7 @@ function startGroupDrag(event, gid, chip) {
   try { chip.setPointerCapture(event.pointerId); } catch (e) { /* указатель уже отпущен */ }
 
   const onMove = (ev) => {
+    if (ev.pointerId !== event.pointerId) return;
     const dx = pos(ev) - startPos;
     if (!dragging && Math.abs(dx) < 6) return;
     if (!dragging) {
@@ -716,10 +722,16 @@ function startGroupDrag(event, gid, chip) {
       u.nodes.forEach((n) => { n.style.transform = offset ? `${move}(${offset}px)` : ''; });
     });
   };
-  const onUp = () => {
+  let finished = false;
+  const onUp = (ev) => {
+    if (finished || ev.pointerId !== event.pointerId) return;
+    finished = true;
+    dragPointers.delete(event.pointerId);
     chip.removeEventListener('pointermove', onMove);
     chip.removeEventListener('pointerup', onUp);
     chip.removeEventListener('pointercancel', onUp);
+    removeEventListener('pointerup', onUp, true);
+    removeEventListener('pointercancel', onUp, true);
     if (!dragging) {
       send('group_edit', { group: gid, collapsed: !groupOf(gid)?.collapsed });
       return;
@@ -733,11 +745,15 @@ function startGroupDrag(event, gid, chip) {
   chip.addEventListener('pointermove', onMove);
   chip.addEventListener('pointerup', onUp);
   chip.addEventListener('pointercancel', onUp);
+  // запас на случай, если захват указателя не сработал: отпустили где угодно — перетаскивание кончилось
+  addEventListener('pointerup', onUp, true);
+  addEventListener('pointercancel', onUp, true);
 }
 
 /** Нажатие активирует вкладку, а протягивание переставляет её среди соседей. */
 function startTabDrag(event, id, node) {
-  if (event.button !== 0 || event.target.closest('.tab-btn')) return;
+  if (event.button !== 0 || event.isPrimary === false || dragPointers.size || event.target.closest('.tab-btn')) return;
+  dragPointers.add(event.pointerId);
   const wasActive = id === S.active;
   send('activate', { id });
 
@@ -752,11 +768,12 @@ function startTabDrag(event, id, node) {
   const startX = axis.pos(event);
   let dragging = false;
   let target = from;
-  node.setPointerCapture(event.pointerId);
+  try { node.setPointerCapture(event.pointerId); } catch (e) { /* указатель уже отпущен */ }
 
   let detach = false;
   const strip = el.tabs.getBoundingClientRect();
   const move = (ev) => {
+    if (ev.pointerId !== event.pointerId) return;
     // протянули вниз далеко за полосу вкладок — вкладка уедет в новое окно
     const away = vert ? ev.clientX > strip.right + 70 : ev.clientY > strip.bottom + 70;
     detach = dragging && away && !S.tabs.find((t) => t.id === id)?.start;
@@ -795,10 +812,16 @@ function startTabDrag(event, id, node) {
     });
   };
 
-  const up = () => {
+  let finished = false;
+  const up = (ev) => {
+    if (finished || ev.pointerId !== event.pointerId) return;
+    finished = true;
+    dragPointers.delete(event.pointerId);
     node.removeEventListener('pointermove', move);
     node.removeEventListener('pointerup', up);
     node.removeEventListener('pointercancel', up);
+    removeEventListener('pointerup', up, true);
+    removeEventListener('pointercancel', up, true);
     // адрес во вкладке: щелчок по уже активной вкладке открывает строку ввода
     if (!dragging && wasActive && urlInTab() && !activeTab()?.start) openUrlFromTab(node);
     if (!dragging) return;
@@ -821,6 +844,9 @@ function startTabDrag(event, id, node) {
   node.addEventListener('pointermove', move);
   node.addEventListener('pointerup', up);
   node.addEventListener('pointercancel', up);
+  // запас на случай, если захват указателя не сработал: отпустили где угодно — перетаскивание кончилось
+  addEventListener('pointerup', up, true);
+  addEventListener('pointercancel', up, true);
 }
 
 newTabBtn.addEventListener('click', () => send('new_tab'));
@@ -2334,6 +2360,11 @@ function openTabMenu(id, x, y) {
   const tab = S.tabs.find((t) => t.id === id);
   if (!tab) return;
   const index = S.tabs.indexOf(tab);
+  // закреплённые и обычные вкладки не смешиваются — сосед по перестановке должен быть из той же половины
+  const prev = S.tabs[index - 1];
+  const next = S.tabs[index + 1];
+  const canLeft = !!prev && prev.pinned === !!tab.pinned;
+  const canRight = !!next && next.pinned === !!tab.pinned;
   const nodes = [
     item({ icon: 'plus', label: 'Новая вкладка', kb: 'Ctrl+T', onClick: () => send('new_tab') }),
     sep(),
@@ -2341,6 +2372,8 @@ function openTabMenu(id, x, y) {
     item({ icon: 'copy', label: 'Дублировать', disabled: tab.start, onClick: () => send('duplicate', { id }) }),
     item({ icon: 'forward', label: 'Отправить на телефон', disabled: tab.start, onClick: () => send('send_to_phone', { id }) }),
     item({ icon: 'pin', label: tab.pinned ? 'Открепить вкладку' : 'Закрепить вкладку', onClick: () => send('pin', { id }) }),
+    item({ icon: 'back', label: 'Переместить левее', disabled: !canLeft, onClick: () => send('move_tab', { id, index: index - 1 }) }),
+    item({ icon: 'forward', label: 'Переместить правее', disabled: !canRight, onClick: () => send('move_tab', { id, index: index + 1 }) }),
     item({ icon: 'window', label: 'Переместить в новое окно', disabled: tab.start, onClick: () => send('detach', { id }) }),
     ...tabMenuExtras(tab),
     sep(),
@@ -2690,7 +2723,9 @@ function wallpaperSetting() {
     dim, h('button', { class: 'text-btn outline photo-remove', onclick: () => send('remove_wallpaper') }, 'Убрать фото'));
   settingsUpdaters.push(() => {
     const s = S.settings;
-    const current = s.wallpaper === 'image' && s.hasImage ? 'image' : s.wallpaper;
+    // то же правило, что и в renderWallpaper: незнакомое значение из старых настроек — это «Без узора»
+    let current = s.wallpaper || 'mono';
+    if (current === 'image' ? !s.hasImage : !WALLS.some(([id]) => id === current)) current = 'mono';
     tiles.forEach((tile, i) => tile.classList.toggle('on', WALLS[i][0] === current));
     dimRow.style.display = s.hasImage ? '' : 'none';
     photo.classList.toggle('on', current === 'image');
@@ -2932,7 +2967,7 @@ const SETTINGS_CATS = [
       setting('Панель избранного', 'Сайты из избранного под адресной строкой · Ctrl+Shift+B',
         toggle(() => S.settings.favbar, (value) => set('favbar', value))),
       setting('Ссылки в новой вкладке — всегда в фоне', 'Колёсико и Ctrl+щелчок открывают вкладку в фоне всегда. Включите, чтобы и обычный щелчок не уводил со страницы',
-        toggle(() => S.settings.linksBackground, (value) => set('links_background', value))),
+        toggle(() => S.settings.leftClickBackground, (value) => set('links_background', value))),
       setting('Боковая панель', 'Заметки, калькулятор и мессенджеры справа · Ctrl+Shift+E',
         toggle(() => S.panelOpen, () => send('toggle_panel')))),
     toolbarMenuCard(),
@@ -3218,6 +3253,7 @@ window.ui = {
   extensionInstalled: (name) => toast(`Расширение «${name}» установлено — оно в меню «пазла» на панели`),
   passwordRevealed,
   passwordsImported: (count) => toast(count ? `Перенесено паролей: ${count}. Не забудьте удалить CSV-файл` : 'Новых паролей в файле не нашлось'),
+  passwordsExported: (ok, message) => toast(message),
   pasteText,
   showSiteInfo,
   showTasks,
@@ -3368,7 +3404,8 @@ function passwordsCard() {
       .sort((a, b) => a.site.localeCompare(b.site));
     list.replaceChildren(...(rows.length ? rows.map((l) => h('div', { class: 'pw-row' },
       h('span', { class: 'pw-fav' }, l.site.replace(/^www\./, '').charAt(0).toUpperCase()),
-      h('div', { class: 'pw-who' }, h('b', {}, l.site), h('small', {}, l.username || 'без логина')),
+      h('div', { class: 'pw-who' }, h('b', {}, l.site),
+        h('small', {}, (l.username || 'без логина') + (l.used ? ` · подставляли ${timeAgo(l.used)}` : ''))),
       healthBadge(l.index),
       h('code', { class: 'pw-secret' + (revealed.has(l.index) ? ' open' : '') }, revealed.get(l.index) ?? '••••••••••'),
       actionButton(revealed.has(l.index) ? 'eyeoff' : 'eye', revealed.has(l.index) ? 'Скрыть' : 'Показать (Windows Hello)', () => {
@@ -3399,8 +3436,13 @@ function passwordsCard() {
         settingsUpdaters.push(() => { b.disabled = !!S.pwChecking || !(S.logins || []).length; });
         return b;
       })()),
-    setting('Перенести из другого браузера', 'В Chrome, Edge или Firefox выгрузите пароли в CSV-файл и выберите его здесь. Потом удалите этот файл — в нём пароли открытым текстом',
-      h('button', { class: 'text-btn outline', onclick: () => send('pw_import') }, 'Импорт из CSV')),
+    setting('Перенести из другого браузера', 'В Chrome, Edge или Firefox выгрузите пароли в CSV-файл и выберите его здесь. Свой список можно выгрузить тем же форматом — после переноса удалите файл: в нём пароли открытым текстом',
+      h('button', { class: 'text-btn outline', onclick: () => send('pw_import') }, 'Импорт из CSV'),
+      (() => {
+        const b = h('button', { class: 'text-btn outline', onclick: () => send('pw_export') }, 'Экспорт в CSV');
+        settingsUpdaters.push(() => { b.disabled = !(S.logins || []).length; });
+        return b;
+      })()),
     h('div', { class: 'set pw-search' }, h('div', { class: 'label' }, 'Сохранённые пароли',
       h('small', {}, 'Посмотреть или скопировать пароль можно после Windows Hello — ПИН-кода, отпечатка или лица')), query),
     list, never);

@@ -3555,6 +3555,7 @@ impl App {
                 self.save_vault();
             }
             "pw_import" => self.import_passwords(),
+            "pw_export" => self.export_passwords(),
             "splash_done" => {
                 self.splash = false;
                 self.layout();
@@ -3639,7 +3640,7 @@ impl App {
                     return;
                 }
                 self.store.reload_bookmarks();
-                if self.store.bookmarks.iter().any(|b| b.url == url && b.url != old) {
+                if self.store.bookmarks.iter().any(|b| store::same_url(&b.url, &url) && !store::same_url(&b.url, &old)) {
                     let _ = self.ui.evaluate_script("ui.toast('Такой сайт уже есть в избранном')");
                     return;
                 }
@@ -4272,6 +4273,7 @@ impl App {
             "logins": self.vault.logins.iter().map(|l| json!({
                 "site": passwords::display_host(&l.origin),
                 "username": l.username,
+                "used": l.used,
             })).collect::<Vec<_>>(),
             "pwNever": self.vault.never.iter().map(|o| json!([o, passwords::display_host(o)])).collect::<Vec<_>>(),
             "pwHere": self.passwords_here(),
@@ -4704,6 +4706,14 @@ impl App {
                     let _ = proxy.send_event(UserEvent::SelTranslated(id, seq, translate_text(&text)));
                 });
             }
+            "search_sel" => {
+                // «Искать в интернете» у выделенного текста — новой вкладкой в поисковике из настроек
+                let query: String = message["text"].as_str().unwrap_or("").trim().chars().take(500).collect();
+                if !query.is_empty() && self.page_quota(id) {
+                    let url = format!("{}{}", search_url(&self.store.settings.search), percent_encode(&query));
+                    self.new_tab(Some(url));
+                }
+            }
             "tr_state" => {
                 // страница может только сообщить, что перевод снят; включает его браузер
                 if message["on"].as_bool() == Some(false) {
@@ -4864,6 +4874,24 @@ impl App {
                 );
             }
         }
+    }
+
+    /// Выгружает сохранённые пароли в CSV-файл (тот же формат, что принимает импорт).
+    fn export_passwords(&mut self) {
+        if self.vault.logins.is_empty() {
+            return;
+        }
+        let Some(path) = platform::save_file(self.window.hwnd(), "Пароли (CSV)", "*.csv", "alloy-passwords.csv") else { return };
+        let logins = self.vault.logins.iter().filter_map(|l| {
+            Some((l.origin.clone(), l.username.clone(), passwords::unprotect(&l.secret)?))
+        });
+        let text = passwords::csv_export(logins);
+        let result = std::fs::write(&path, format!("\u{feff}{text}"));
+        let (ok, message) = match result {
+            Ok(()) => (true, format!("Пароли выгружены: {}. Удалите файл, когда перенесёте их — в нём пароли открытым текстом", path)),
+            Err(error) => (false, format!("Не удалось сохранить файл: {error}")),
+        };
+        let _ = self.ui.evaluate_script(&format!("ui.passwordsExported({ok}, {message:?})"));
     }
 
     fn import_passwords(&mut self) {
@@ -5447,9 +5475,11 @@ const SELECTION_SCRIPT: &str = r#"(() => {
       .b, .c { position: fixed; pointer-events: auto; font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", sans-serif;
         --bg: #fff; --fg: #1b1c22; --mu: #697084; --bd: rgba(20,24,48,.12); --ac: #4f5bf5; }
       @media (prefers-color-scheme: dark) { .b, .c { --bg: #23242c; --fg: #eceef5; --mu: #9a9fb1; --bd: rgba(255,255,255,.12); --ac: #8288ff; } }
-      .b { display: none; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 10px; border-radius: 15px; border: 1px solid var(--bd);
-        background: var(--bg); color: var(--fg); box-shadow: 0 6px 20px rgba(0,0,0,.18); cursor: pointer; animation: in .14s ease-out; }
-      .b:hover { color: var(--ac); }
+      .b { display: none; align-items: center; gap: 2px; height: 34px; padding: 0 4px; border-radius: 17px; border: 1px solid var(--bd);
+        background: var(--bg); color: var(--fg); box-shadow: 0 6px 20px rgba(0,0,0,.18); animation: in .14s ease-out; }
+      .b button { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 13px; white-space: nowrap;
+        font: inherit; border: 0; background: none; color: inherit; cursor: pointer; }
+      .b button:hover { color: var(--ac); background: rgba(127,127,127,.12); }
       .b svg { width: 15px; height: 15px; }
       .c { display: none; width: min(380px, calc(100vw - 24px)); max-height: min(360px, 60vh); overflow: auto; padding: 12px 14px 10px;
         border-radius: 14px; border: 1px solid var(--bd); background: var(--bg); color: var(--fg);
@@ -5457,19 +5487,21 @@ const SELECTION_SCRIPT: &str = r#"(() => {
       .h { display: flex; align-items: center; justify-content: space-between; color: var(--mu); font-size: 12px; margin-bottom: 6px; }
       .t { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
       .f { display: flex; gap: 6px; justify-content: flex-end; margin-top: 10px; }
-      button { font: inherit; border: 0; background: none; color: var(--ac); cursor: pointer; padding: 4px 8px; border-radius: 8px; }
-      button:hover { background: rgba(127,127,127,.12); }
+      .c button { font: inherit; border: 0; background: none; color: var(--ac); cursor: pointer; padding: 4px 8px; border-radius: 8px; }
+      .c button:hover { background: rgba(127,127,127,.12); }
       .x { color: var(--mu); font-size: 16px; line-height: 1; padding: 2px 6px; }
       @keyframes in { from { opacity: 0; transform: translateY(4px); } }
     </style>
-    <div class="b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h9M8.5 3v2M11 5c-.8 4-3.5 7-7 9"/><path d="M6.5 9c1 2 3 4 5.5 5"/><path d="m13 21 4-9 4 9M14.4 18h5.2"/></svg>Перевести</div>
+    <div class="b"><button class="tr" title="Перевести выделенное"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h9M8.5 3v2M11 5c-.8 4-3.5 7-7 9"/><path d="M6.5 9c1 2 3 4 5.5 5"/><path d="m13 21 4-9 4 9M14.4 18h5.2"/></svg>Перевести</button><button class="co" title="Копировать выделенное">Копировать</button><button class="se" title="Найти выделенное в интернете">Искать в интернете</button></div>
     <div class="c"><div class="h"><span class="l">Перевожу…</span><button class="x" title="Закрыть">×</button></div><div class="t"></div>
       <div class="f"><button class="cp">Копировать</button></div></div>`;
     button = root.querySelector('.b');
     card = root.querySelector('.c');
     (document.body || document.documentElement).append(host);
     button.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
-    button.addEventListener('click', (e) => { e.stopPropagation(); translate(); });
+    root.querySelector('.tr').addEventListener('click', (e) => { e.stopPropagation(); translate(); });
+    root.querySelector('.co').addEventListener('click', (e) => { e.stopPropagation(); copySelection(); });
+    root.querySelector('.se').addEventListener('click', (e) => { e.stopPropagation(); searchSelection(); });
     card.addEventListener('mousedown', (e) => e.stopPropagation());
     root.querySelector('.x').addEventListener('click', hideAll);
     root.querySelector('.cp').addEventListener('click', () => {
@@ -5486,6 +5518,35 @@ const SELECTION_SCRIPT: &str = r#"(() => {
     if (y + h > innerHeight - 8) y = Math.max(8, rect.top - h - 8);
     el.style.left = x + 'px';
     el.style.top = y + 'px';
+  };
+  // копирование выделенного: буфер обмена, а где он закрыт (http) — старый способ через execCommand
+  const copySelection = () => {
+    const text = lastText;
+    if (!text) return;
+    const label = root.querySelector('.co');
+    const flash = (ok) => {
+      label.textContent = ok ? 'Скопировано' : 'Не удалось';
+      setTimeout(() => { label.textContent = 'Копировать'; hideAll(); }, 900);
+    };
+    const legacy = () => {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      (document.body || document.documentElement).append(area);
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      area.remove();
+      flash(ok);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => flash(true), legacy);
+    else legacy();
+  };
+  // искать выделенное: откроет новую вкладку поисковик из настроек браузера
+  const searchSelection = () => {
+    if (!lastText) return;
+    hideAll();
+    try { window.chrome.webview.postMessage(JSON.stringify({ cmd: 'search_sel', text: lastText })); } catch (e) {}
   };
   const translate = () => {
     if (!lastText) return;
@@ -6064,8 +6125,19 @@ impl App {
                     };
                     vault.upsert(origin, username, password, login["created"].as_u64().unwrap_or_else(unix_now));
                 }
+                // «когда подставляли» у своего пароля не сбрасываем: в облаке этой отметки нет
+                for login in &mut vault.logins {
+                    login.used = self
+                        .vault
+                        .logins
+                        .iter()
+                        .find(|l| l.origin == login.origin && l.username == login.username)
+                        .map_or(0, |l| l.used);
+                }
                 self.vault = vault;
                 self.store.write_named("passwords.json", &self.vault);
+                // пометки «в утечке» считались для прежнего списка — после слияния они уже не к месту
+                self.pw_health.clear();
             }
             "extensions" => {
                 let entries: Vec<Value> = value.as_array().cloned().unwrap_or_default();

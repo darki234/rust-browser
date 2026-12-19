@@ -356,7 +356,7 @@ impl Store {
     }
 
     pub fn is_bookmarked(&self, url: &str) -> bool {
-        self.bookmarks.iter().any(|b| b.url == url)
+        self.bookmarks.iter().any(|b| same_url(&b.url, url))
     }
 
     /// Добавляет или убирает закладку. Возвращает true, если она теперь есть.
@@ -393,7 +393,7 @@ impl Store {
     }
 
     pub fn remove_bookmark(&mut self, url: &str) {
-        self.bookmarks.retain(|b| b.url != url);
+        self.bookmarks.retain(|b| !same_url(&b.url, url));
     }
 
     pub fn add_visit(&mut self, url: &str, title: &str) {
@@ -573,6 +573,58 @@ fn bare(url: &str) -> &str {
     url.strip_prefix("www.").unwrap_or(url)
 }
 
+/// Один и тот же адрес, даже если записан чуть иначе: http и https считаются одним
+/// сайтом, регистр хоста и «www.» не важны, порт по умолчанию отбрасывается, «/» в
+/// конце, якорь и метки слежения (utm_source и т. п.) не влияют. Так
+/// «example.com», «https://www.example.com/» и «https://example.com/?utm_source=…#top»
+/// — один сайт. Регистр пути и остальные параметры значимы: /A и /a, ?id=1 и ?id=2 —
+/// разные страницы.
+pub fn same_url(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (canonical_url(a), canonical_url(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// (хост без www, порт если не по умолчанию, путь без хвоста запроса и «/» в конце).
+fn canonical_url(url: &str) -> Option<(String, String)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if !matches!(scheme.as_str(), "http" | "https") {
+        return None;
+    }
+    let rest = rest.split('#').next().unwrap_or(rest);
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host).to_ascii_lowercase();
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let end = rest.find(']').map_or(authority.len(), |i| i + 2);
+        (&authority[..end], authority[end..].strip_prefix(':').unwrap_or(""))
+    } else {
+        authority.split_once(':').unwrap_or((authority.as_str(), ""))
+    };
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    if host.is_empty() || port.parse::<u16>().is_err() && !port.is_empty() {
+        return None;
+    }
+    let default_port = (scheme == "http" && port == "80") || (scheme == "https" && port == "443");
+    let host = if port.is_empty() || default_port { host.to_string() } else { format!("{host}:{port}") };
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let path = format!("/{}", path.trim_end_matches('/'));
+    let query: Vec<&str> = query
+        .split('&')
+        .filter(|p| {
+            let name = p.split('=').next().unwrap_or(p);
+            !p.is_empty() && !name.starts_with("utm_") && !matches!(name, "fbclid" | "gclid")
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Some((host, if query.is_empty() { path } else { format!("{path}?{}", query.join("&")) }))
+}
+
 fn matches(query_lower: &str, url: &str, title: &str) -> bool {
     url.to_lowercase().contains(query_lower) || title.to_lowercase().contains(query_lower)
 }
@@ -638,6 +690,39 @@ mod tests {
         let mut store = Store::in_memory();
         store.toggle_bookmark("https://a.com/", "");
         assert_eq!(store.bookmarks[0].title, "https://a.com/");
+    }
+
+    #[test]
+    fn bookmark_dedup_ignores_www_scheme_slash_and_tracking() {
+        assert!(same_url("https://example.com/", "https://www.example.com"));
+        assert!(same_url("https://Example.COM/a/", "http://example.com/a#top"));
+        assert!(same_url("https://example.com/a?utm_source=x&b=1", "https://example.com/a?b=1"));
+        assert!(same_url("https://example.com/?fbclid=1", "https://example.com"));
+        assert!(same_url("https://example.com/a?gclid=abc&utm_medium=cpc&id=7", "https://example.com/a?id=7"));
+        assert!(!same_url("https://example.com/a?id=7&fbclid2=1", "https://example.com/a?id=7")); // только точное имя метки
+        assert!(same_url("https://example.com:443/a", "https://example.com/a"));
+        // значимое различие остаётся различием
+        assert!(!same_url("https://example.com/A", "https://example.com/a"));
+        assert!(!same_url("https://example.com/a?id=1", "https://example.com/a?id=2"));
+        assert!(!same_url("https://example.com/a", "https://example.com/b"));
+        assert!(!same_url("https://example.com:8443/", "https://example.com/"));
+        assert!(same_url("file:///C:/a.html", "file:///C:/a.html")); // не http — только точное совпадение
+        assert!(!same_url("file:///C:/a.html", "file:///C:/A.html"));
+        let mut store = Store::in_memory();
+        assert!(store.toggle_bookmark("https://example.com/", "A"));
+        assert!(store.is_bookmarked("https://www.example.com"));
+        assert!(!store.toggle_bookmark("https://example.com/?utm_source=test", ""));
+        assert!(store.bookmarks.is_empty());
+        // повторное добавление той же страницы разными адресами не плодит копии
+        assert!(store.toggle_bookmark("https://www.example.com/page", "P"));
+        assert!(store.is_bookmarked("http://example.com/page/"));
+        let added = store.add_bookmarks(vec![
+            Bookmark { title: "P".into(), url: "https://example.com/page#a".into() },
+            Bookmark { title: "Q".into(), url: "https://example.com/other".into() },
+        ]);
+        assert_eq!(added, 1);
+        store.remove_bookmark("http://example.com/page");
+        assert!(store.bookmarks.is_empty() || store.bookmarks.iter().all(|b| b.url != "https://www.example.com/page"));
     }
 
     #[test]

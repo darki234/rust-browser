@@ -54,8 +54,9 @@ use windows::{
                 VK_MENU, VK_OEM_PERIOD, VK_SHIFT,
             },
             Shell::{
-                Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST,
-                FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+                Common::COMDLG_FILTERSPEC, FileOpenDialog, FileSaveDialog, IFileOpenDialog,
+                IFileSaveDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT,
+                FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
             },
             WindowsAndMessaging::{
                 SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -1387,6 +1388,32 @@ pub fn pick_file(owner: isize, kind: &str, pattern: &str) -> Option<String> {
         dialog.SetFileTypes(&[filter]).ok()?;
         let options = dialog.GetOptions().ok()?;
         dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST).ok()?;
+        dialog.Show(Some(HWND(owner as *mut c_void))).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as *const c_void));
+        text
+    }
+}
+
+/// Стандартный диалог «Сохранить как» с одним фильтром. None — пользователь отменил выбор.
+pub fn save_file(owner: isize, kind: &str, pattern: &str, name: &str) -> Option<String> {
+    unsafe {
+        let dialog: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let kind_h = HSTRING::from(kind);
+        let spec_h = HSTRING::from(pattern);
+        let filter = COMDLG_FILTERSPEC { pszName: PCWSTR(kind_h.as_ptr()), pszSpec: PCWSTR(spec_h.as_ptr()) };
+        dialog.SetFileTypes(&[filter]).ok()?;
+        dialog.SetFileName(&HSTRING::from(name)).ok()?;
+        if let Some(ext) = pattern.strip_prefix("*.") {
+            dialog.SetDefaultExtension(&HSTRING::from(ext)).ok()?;
+        }
+        let options = dialog.GetOptions().ok()?;
+        dialog
+            .SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST)
+            .ok()?;
         dialog.Show(Some(HWND(owner as *mut c_void))).ok()?;
         let item = dialog.GetResult().ok()?;
         let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
