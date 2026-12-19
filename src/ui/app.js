@@ -2738,6 +2738,7 @@ function zapretCard() {
   strategy.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyStrategy(); });
   const autostart = toggle(() => info().autostart, (value) => send('zapret_set', { key: 'autostart', value }));
   const autostartRow = setting('Запускать при входе в Windows', 'Задача планировщика от имени администратора — обход заработает сразу после входа', autostart);
+  const azList = h('div', {});
   settingsUpdaters.push(() => {
     const z = info();
     status.textContent = !z.installed
@@ -2759,7 +2760,6 @@ function zapretCard() {
       strategy.setAttribute('list', 'zapretlist');
     }
   });
-  const azList = h('div', {});
   return h('div', { class: 'card' }, h('h2', {}, 'Обход блокировок Zapret'),
     h('div', { class: 'ext-hint acc-intro' }, 'Открывает Discord, YouTube и другие заблокированные сайты. Набор Flowseal/zapret-discord-youtube скачивается с GitHub в папку браузера; при запуске Windows спросит права администратора. Антивирус может ругаться на WinDivert — это нормально для обхода DPI'),
     h('div', { class: 'set' }, h('div', { class: 'label' }, 'Состояние', status), h('div', { class: 'controls' }, install, start, network)),
@@ -2888,6 +2888,9 @@ const SETTINGS_CATS = [
         segmented(S.engines.map((e) => [e.id, e.name]), () => S.search, (value) => set('search', value))),
       setting('Переводить страницы сами', 'Сайты не на русском языке сразу переводятся на месте — как кнопкой «Перевести». Оригинал всегда можно вернуть той же кнопкой',
         toggle(() => S.settings.autoTranslate, (value) => set('auto_translate', value)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Данные браузера'),
+      setting('Папка с данными', 'Профиль, избранное, история, пароли и обои — всё хранится здесь на этом компьютере',
+        h('button', { class: 'text-btn outline', onclick: () => send('open_data_dir') }, 'Открыть папку'))),
     h('div', { class: 'card' }, h('h2', {}, 'Загрузки'),
       setting('Папка для загрузок', () => S.settings.downloadDir || `${S.settings.defaultDownloadDir} (по умолчанию)`,
         h('button', { class: 'text-btn outline', onclick: () => send('open_download_dir') }, 'Открыть'),

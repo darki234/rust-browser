@@ -3766,6 +3766,9 @@ impl App {
                 self.store.save_settings();
                 self.dirty = true;
             }
+            "open_data_dir" => {
+                platform::open_path(&data_dir().to_string_lossy());
+            }
             "open_download_dir" => {
                 let mut dir = self.store.settings.download_dir.clone();
                 if dir.is_empty() {
