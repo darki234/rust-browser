@@ -2716,7 +2716,9 @@ function wallpaperSetting() {
     dim, h('button', { class: 'text-btn outline photo-remove', onclick: () => send('remove_wallpaper') }, 'Убрать фото'));
   settingsUpdaters.push(() => {
     const s = S.settings;
-    const current = s.wallpaper === 'image' && s.hasImage ? 'image' : s.wallpaper;
+    // то же правило, что и в renderWallpaper: незнакомое значение из старых настроек — это «Без узора»
+    let current = s.wallpaper || 'mono';
+    if (current === 'image' ? !s.hasImage : !WALLS.some(([id]) => id === current)) current = 'mono';
     tiles.forEach((tile, i) => tile.classList.toggle('on', WALLS[i][0] === current));
     dimRow.style.display = s.hasImage ? '' : 'none';
     photo.classList.toggle('on', current === 'image');

@@ -814,6 +814,7 @@ body[data-wall="image"] #wallbtn { color: #fff; background: rgba(0, 0, 0, .3); b
   box-shadow: inset 0 0 0 1px var(--border);
   transition: transform .25s var(--spring), border-color .2s;
 }
+.walltile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .walltile:hover { transform: translateY(-2px); }
 .walltile:active { transform: scale(.96); }
 .walltile.on { border-color: var(--accent); }

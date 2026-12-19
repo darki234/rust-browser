@@ -82,11 +82,17 @@ await check('открывается страница во вкладке', async
   await waitFor(() => ui.evaluate('activeTab().url.startsWith("file:") && !activeTab().loading'));
 });
 
-await check('выделенный текст — появляется кнопка «Перевести»', async () => {
+await check('выделенный текст — кнопки «Перевести», «Копировать», «Искать в интернете»', async () => {
   const page = await connect((t) => t.url === FIXTURE);
   try {
     await page.evaluate("(() => { const p = document.querySelector('main p') || document.querySelector('p'); const r = document.createRange(); r.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(r); document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); })()");
     await waitFor(() => page.evaluate("!!document.querySelector('rb-translate')"));
+    const buttons = await page.evaluate("[...document.querySelector('rb-translate').shadowRoot.querySelectorAll('.b button')].map((b) => b.className)");
+    if (!buttons.includes('tr') || !buttons.includes('co') || !buttons.includes('se')) throw new Error('нет кнопок: ' + buttons.join(','));
+    // «Искать в интернете» открывает новую вкладку с поисковиком из настроек
+    await page.evaluate("document.querySelector('rb-translate').shadowRoot.querySelector('.se').click()");
+    await waitFor(() => ui.evaluate('S.tabs.length >= 2 && S.tabs.some((t) => /[?&](q|text)=/.test(t.url))'));
+    await ui.evaluate("send('close_tab', { id: S.active })");
     await page.evaluate("getSelection().removeAllRanges(); document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
   } finally {
     page.close();
