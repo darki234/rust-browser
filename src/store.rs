@@ -615,7 +615,10 @@ fn canonical_url(url: &str) -> Option<(String, String)> {
     let path = format!("/{}", path.trim_end_matches('/'));
     let query: Vec<&str> = query
         .split('&')
-        .filter(|p| !p.is_empty() && !p.starts_with("utm_") && !matches!(*p, "fbclid" | "gclid"))
+        .filter(|p| {
+            let name = p.split('=').next().unwrap_or(p);
+            !p.is_empty() && !name.starts_with("utm_") && !matches!(name, "fbclid" | "gclid")
+        })
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -695,6 +698,8 @@ mod tests {
         assert!(same_url("https://Example.COM/a/", "http://example.com/a#top"));
         assert!(same_url("https://example.com/a?utm_source=x&b=1", "https://example.com/a?b=1"));
         assert!(same_url("https://example.com/?fbclid=1", "https://example.com"));
+        assert!(same_url("https://example.com/a?gclid=abc&utm_medium=cpc&id=7", "https://example.com/a?id=7"));
+        assert!(!same_url("https://example.com/a?id=7&fbclid2=1", "https://example.com/a?id=7")); // только точное имя метки
         assert!(same_url("https://example.com:443/a", "https://example.com/a"));
         // значимое различие остаётся различием
         assert!(!same_url("https://example.com/A", "https://example.com/a"));
