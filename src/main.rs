@@ -3830,7 +3830,7 @@ impl App {
                     "strategy" => {
                         let name = value.as_str().unwrap_or("").to_string();
                         if zapret::strategies(&dir).iter().any(|s| *s == name) {
-                            self.store.settings.zapret_strategy = name;
+                            self.store.settings.zapret_strategy = name.clone();
                             // задача автозапуска указывает на файл стратегии — перенастраиваем
                             if self.store.settings.zapret_autostart {
                                 if let Err(e) = zapret::set_autostart(&dir, &name, true) {
