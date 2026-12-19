@@ -1185,10 +1185,20 @@ function setFix(seq, fix) {
   if (fix && lastSuggest.seq === seq) setSuggestions(seq, lastSuggest.list);
 }
 
-function setSuggestions(seq, list) {
+let lastNetSuggest = { seq: -1, list: [] };
+function setNetSuggestions(seq, list) {
+  if (!Array.isArray(list) || !list.length) return;
+  lastNetSuggest = { seq, list };
+  if (lastSuggest.seq === seq) setSuggestions(seq, lastSuggest.list, true);
+}
+
+function setSuggestions(seq, list, keepNet = false) {
   const text = el.url.value.trim();
   if (seq !== suggestSeq || document.activeElement !== el.url || !text) return;
+  if (!keepNet && lastNetSuggest.seq !== seq) lastNetSuggest = { seq, list: [] };
   lastSuggest = { seq, list };
+  // сеть отвечает чуть позже: строки поисковика — после своих закладок и журнала
+  const net = lastNetSuggest.seq === seq ? lastNetSuggest.list.filter((q) => !list.some((i) => (i.title || i.url) === q)) : [];
   const fix = lastFix.seq === seq ? lastFix.fix : null;
 
   // Первая строка — то, что произойдёт по Enter с набранным текстом.
@@ -1198,6 +1208,7 @@ function setSuggestions(seq, list) {
     ...(fix ? [{ url: fix.text, title: fix.kind === 'layout' ? 'другая раскладка' : 'исправлена опечатка', kind: 'search', fix: true }] : []),
     { url: text, title: looksLikeUrl ? 'Открыть адрес' : `Искать в ${engineName()}`, kind: looksLikeUrl ? 'globe' : 'search', typed: true },
     ...list.map((item) => ({ ...item, kind: item.kind === 'bookmark' ? 'star' : 'clock' })),
+    ...net.map((q) => ({ url: q, title: q, kind: 'search', net: true })),
   ];
   // Список выезжает с анимацией только при первом появлении. Дальше, пока человек
   // печатает, строки меняются на месте, а новые лишь мягко проявляются — без мигания.
@@ -1211,7 +1222,7 @@ function setSuggestions(seq, list) {
     const node = h('div', { class: 'sug' + motion + (row.fix ? ' fix sel' : ''), style: `--i:${index}` },
       h('span', { class: row.kind === 'star' ? 'kind bookmark' : 'kind' }, icon(row.kind, 15)),
       h('span', { class: 't' }, row.typed ? text : row.fix ? row.url : row.title || prettyUrl(row.url)),
-      h('span', { class: 'u' }, row.typed || row.fix ? `— ${row.title}` : prettyUrl(row.url)),
+      h('span', { class: 'u' }, row.typed ? `— ${row.title}` : row.fix ? `— ${row.title}` : row.net ? `— ${engineName()}` : prettyUrl(row.url)),
     );
     // mousedown, а не click: иначе поле потеряет фокус раньше, чем сработает нажатие.
     node.addEventListener('mousedown', (event) => {
@@ -3123,6 +3134,7 @@ window.ui = {
   widgetData,
   mobileQr: (info) => { mobileQrInfo = info; settingsUpdaters.forEach((update) => update()); },
   setSuggestions,
+  setNetSuggestions,
   setFix,
   setHistory,
   setBackdrop,

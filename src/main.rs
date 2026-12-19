@@ -10,6 +10,7 @@ mod pages;
 mod passwords;
 mod webstore;
 mod spell;
+mod suggest;
 mod sync;
 mod icons;
 mod autofill;
@@ -187,6 +188,8 @@ pub enum UserEvent {
     WidgetData(String),
     /// Исправленный запрос адресной строки (номер запроса, исправление).
     SpellFix(u64, Option<(String, spell::Fix)>),
+    /// Подсказки из поисковой системы: номер запроса и строки.
+    NetSuggest(u64, Vec<String>),
     ExtPopupMeasure,
     ExtPopupSize(f64, f64),
     /// Итог проверки паролей на утечки, повторы и простоту.
@@ -406,6 +409,7 @@ struct App {
     shape_height: std::cell::Cell<f64>,
     /// Исправление опечаток и раскладки — в своём потоке.
     spell: spell::Worker,
+    net_suggest: suggest::Worker,
     /// Версии снимков вкладок: интерфейс по ним понимает, что картинка обновилась.
     shot_versions: HashMap<u32, u32>,
     /// Найденные браузеры с расширениями: (название, сколько можно перенести).
@@ -613,6 +617,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = proxy.send_event(UserEvent::SpellFix(seq, fix));
         })
     };
+    let net_suggest = {
+        let proxy = proxy.clone();
+        suggest::Worker::start(move |seq, list| {
+            let _ = proxy.send_event(UserEvent::NetSuggest(seq, list));
+        })
+    };
     let ui = build_ui(&window, proxy.clone(), &mut web_context, keys.clone(), inprivate, dark, &splash, network.clone())?;
     let vault: passwords::Vault = store.read_named("passwords.json");
 
@@ -644,6 +654,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         peek: None,
         shape_height: std::cell::Cell::new(-1.0),
         spell,
+        net_suggest,
         shot_versions: HashMap::new(),
         ext_browsers: Vec::new(),
         ext_quiet: Default::default(),
@@ -1962,6 +1973,10 @@ impl App {
             UserEvent::SpellFix(seq, fix) => {
                 let fix = fix.map_or(Value::Null, |(text, kind)| json!({ "text": text, "kind": kind.as_str() }));
                 let _ = self.ui.evaluate_script(&format!("ui.setFix({seq}, {fix})"));
+            }
+            UserEvent::NetSuggest(seq, list) => {
+                let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
+                let _ = self.ui.evaluate_script(&format!("ui.setNetSuggestions({seq}, {json})"));
             }
             UserEvent::HistoryChanged(id) => self.sync_location(id),
             UserEvent::NewTabRequested(url, true) => self.new_background_tab(&url),
@@ -3570,6 +3585,8 @@ impl App {
                 self.spell.ask(number("seq") as u64, &query);
                 let script = format!("ui.setSuggestions({}, {json})", number("seq"));
                 let _ = self.ui.evaluate_script(&script);
+                // подсказки поисковой системы досчитает фоновый поток и пришлёт отдельно
+                self.net_suggest.ask(number("seq") as u64, &self.store.settings.search, &query);
             }
 
             // библиотека
