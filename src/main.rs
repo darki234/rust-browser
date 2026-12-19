@@ -55,9 +55,8 @@ const PUSH_INTERVAL: Duration = Duration::from_millis(40);
 const SLEEP_CHECK: Duration = Duration::from_secs(30);
 
 /// Поисковые системы: идентификатор, название, адрес запроса. Первая — по умолчанию.
-const ENGINES: [(&str, &str, &str); 4] = [
+const ENGINES: [(&str, &str, &str); 3] = [
     ("google", "Google", "https://www.google.com/search?q="),
-    ("bing", "Bing", "https://www.bing.com/search?q="),
     ("yandex", "Яндекс", "https://yandex.ru/search/?text="),
     ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
 ];
@@ -1605,7 +1604,8 @@ impl App {
         self.prune_groups();
 
         if self.tabs.is_empty() {
-            self.quit = true;
+            // последняя вкладка закрыта — остаёмся в браузере на новой вкладке
+            self.new_tab(None);
             return;
         }
         if self.active == id {
@@ -2652,6 +2652,8 @@ impl App {
             }
             "search" => {
                 if let Some(id) = value.as_str() {
+                    // старые настройки могли хранить Bing — он убран, берём систему по умолчанию
+                    let id = if id == "bing" { ENGINES[0].0 } else { id };
                     if ENGINES.iter().any(|(engine, ..)| *engine == id) {
                         settings.search = id.to_string();
                     }
@@ -2744,7 +2746,7 @@ impl App {
                     settings.process_limit = limit as u32;
                 }
             }
-            "left_click_background" => {
+            "left_click_background" | "links_background" => {
                 settings.left_click_background = value.as_bool().unwrap_or(settings.left_click_background);
                 LEFT_CLICK_BACKGROUND.store(settings.left_click_background, Ordering::Relaxed);
             }
@@ -6734,7 +6736,7 @@ mod tests {
         );
         assert_eq!(to_url("a b", search_url("google")), "https://www.google.com/search?q=a%20b");
         // Адреса от выбора поисковика не зависят.
-        assert_eq!(to_url("example.com", search_url("bing")), "https://example.com");
+        assert_eq!(to_url("example.com", search_url("duckduckgo")), "https://example.com");
     }
 
     #[test]

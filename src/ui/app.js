@@ -512,6 +512,24 @@ el.titlebar.addEventListener('mousedown', (event) => {
   if (event.detail === 2) send('maximize');
   else send('drag');
 });
+
+// двойной щелчок в текстовом поле выделяет слово (webkit делает это сам, но body{user-select:none}
+// и preventDefault на панели могут помешать — делаем явно)
+function wordAt(input, pos) {
+  const value = input.value;
+  if (pos >= value.length) return [value.length, value.length];
+  let start = pos, end = pos;
+  while (start > 0 && /[\p{L}\p{N}_'-]/u.test(value[start - 1])) start--;
+  while (end < value.length && /[\p{L}\p{N}_'-]/u.test(value[end])) end++;
+  if (start === end) end = Math.min(value.length, start + 1);
+  return [start, end];
+}
+document.addEventListener('dblclick', (event) => {
+  const input = event.target.closest && event.target.closest('input[type=text], input[type=number], textarea');
+  if (!input) return;
+  const [start, end] = wordAt(input, input.selectionStart ?? 0);
+  input.setSelectionRange(start, end);
+});
 for (const edge of document.querySelectorAll('.rz')) {
   edge.addEventListener('mousedown', (event) => {
     if (event.button === 0) send('resize', { dir: edge.dataset.dir });
@@ -2114,7 +2132,8 @@ function item({ icon: name, label, kb, onClick, disabled, check, danger, keep })
 const sep = () => h('div', { class: 'sep' });
 
 async function showMenu(kind, nodes, place) {
-  if (layerKind === 'hub') closeHub(true);
+  // меню поля ввода открывается поверх библиотеки (правка названия, поиск в настройках) — её не закрываем
+  if (layerKind === 'hub' && kind !== 'input') closeHub(true);
   menuKind = kind;
   el.menu.classList.remove('closing', 'open');
   el.menu.replaceChildren(...nodes);
@@ -2148,6 +2167,13 @@ function closeMenu() {
   el.catcher.classList.remove('open');
   el.menu.classList.add('closing');
   setTimeout(() => el.menu.classList.remove('open', 'closing'), 120);
+  // меню поля ввода поверх библиотеки: закрылось меню — остаётся библиотека
+  if (layerKind === 'menu' && hubSection) {
+    layerKind = 'hub';
+    reportHubShape();
+    if (kind === 'input' && menuInput) menuInput.focus();
+    return;
+  }
   if (layerKind === 'menu') releaseLayer(120, kind !== 'input');
   if (kind === 'input' && menuInput) menuInput.focus();
 }
@@ -2406,7 +2432,9 @@ function reportHubShape() {
   // вырез чуть внутри скругления, чтобы за краем не мелькал фон окна
   const cut = (x, y, w, hgt, radius = 0) => [Math.round(x), Math.round(y), Math.round(w) - (radius ? 1 : 0), Math.round(hgt) - (radius ? 1 : 0), radius ? radius + 1 : 0];
   const rect = (node, radius = 0) => { const b = node.getBoundingClientRect(); return cut(b.left, b.top, b.width, b.height, radius); };
-  const hubOpen = hubSection && layerKind === 'hub' && !menuKind && el.layer.classList.contains('open');
+  // меню поля ввода поверх библиотеки: видны и библиотека, и меню
+  const onLayer = layerKind === 'hub' || layerKind === 'menu';
+  const hubOpen = hubSection && onLayer && el.layer.classList.contains('open') && !el.layer.classList.contains('closing');
   // меню (три точки, меню вкладки…) — по его настоящему месту, без анимации появления (scale)
   const menuOpen = menuKind && layerKind === 'menu' && el.menu.classList.contains('open') && !el.menu.classList.contains('closing');
   // заставка (показ из параметров) идёт на всё окно — без выреза
@@ -3584,7 +3612,8 @@ function davCard(a) {
 const MYBTN_PRESETS = [
   ['Яндекс Музыка', 'https://music.yandex.ru/'], ['VK Музыка', 'https://vk.com/audio'],
   ['YouTube Music', 'https://music.youtube.com/'], ['YouTube', 'https://www.youtube.com/'],
-  ['Telegram', 'https://web.telegram.org/k/'], ['ChatGPT', 'https://chatgpt.com/'],
+  ['Telegram', 'https://web.telegram.org/k/'], ['VK', 'https://vk.com/'], ['MAX', 'https://web.max.ru/'],
+  ['ChatGPT', 'https://chatgpt.com/'], ['GigaChat', 'https://giga.chat/'], ['DeepSeek', 'https://chat.deepseek.com/'],
   ['Кинопоиск', 'https://www.kinopoisk.ru/'], ['Яндекс Почта', 'https://mail.yandex.ru/'],
   ['Gmail', 'https://mail.google.com/'], ['Переводчик', 'https://translate.yandex.ru/'],
 ];
