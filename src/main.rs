@@ -2115,6 +2115,7 @@ impl App {
                         self.dirty = true;
                     }
                 }
+                self.maybe_auto_translate(id);
             }
             UserEvent::IconSaved => {
                 let _ = self.ui.evaluate_script("ui.iconsUpdated()");
@@ -2366,6 +2367,10 @@ impl App {
             Hotkey::Menu => {
                 let _ = self.ui.focus();
                 let _ = self.ui.evaluate_script("ui.openMenu()");
+            }
+            Hotkey::AllTabs => {
+                let _ = self.ui.focus();
+                let _ = self.ui.evaluate_script("ui.openAllTabs()");
             }
             Hotkey::Escape => {
                 if self.keys.find_open.load(Ordering::Relaxed) {
@@ -2688,6 +2693,19 @@ impl App {
             "tint_frame" => settings.tint_frame = value.as_bool().unwrap_or(settings.tint_frame),
             "wallpaper_always" => {
                 settings.wallpaper_always = value.as_bool().unwrap_or(settings.wallpaper_always)
+            }
+            "auto_translate" => {
+                self.store.settings.auto_translate = value.as_bool().unwrap_or(self.store.settings.auto_translate);
+                let now = self.store.settings.auto_translate;
+                self.store.save_settings();
+                self.dirty = true;
+                // включили — переводим ту же страницу, если она не по-русски
+                if now {
+                    if let Some(id) = self.active_tab().map(|t| t.id) {
+                        self.maybe_auto_translate(id);
+                    }
+                }
+                return;
             }
             "motion" | "bar_style" | "newtab_layout" | "splash" | "tile_size" => {
                 let allowed: &[&str] = match key {
@@ -4106,6 +4124,7 @@ impl App {
                 "newtabLayout": settings.newtab_layout,
                 "tileSize": settings.tile_size,
                 "wallpaperAlways": settings.wallpaper_always,
+                "autoTranslate": settings.auto_translate,
                 "proxyMode": settings.proxy_mode,
                 "proxyHost": settings.proxy_host,
                 "proxyPort": settings.proxy_port,
@@ -4380,6 +4399,31 @@ impl App {
                 platform::set_document_script(webview, &tab.dark_script, Some(&script));
                 let _ = webview.evaluate_script(&script);
             }
+        }
+        self.dirty = true;
+    }
+
+    /// Автоперевод страницы: включён в параметрах, сайт на другом языке — переводим на месте.
+    fn maybe_auto_translate(&mut self, id: u32) {
+        if !self.store.settings.auto_translate {
+            return;
+        }
+        let Some(tab) = self.tab(id) else { return };
+        let lang = tab.lang.to_ascii_lowercase();
+        let foreign = lang.starts_with("en") || lang.starts_with("de") || lang.starts_with("fr")
+            || lang.starts_with("es") || lang.starts_with("it") || lang.starts_with("pt")
+            || lang.starts_with("tr") || lang.starts_with("pl") || lang.starts_with("nl")
+            || lang.starts_with("ja") || lang.starts_with("ko") || lang.starts_with("zh")
+            || lang.starts_with("uk") || lang.starts_with("sv") || lang.starts_with("cs");
+        if !foreign || tab.translated || tab.url.is_empty() || !tab.url.starts_with("http") {
+            return;
+        }
+        if let Some(webview) = &tab.webview {
+            let _ = webview.evaluate_script("window.__rbTrPage && __rbTrPage()");
+        }
+        if let Some(tab) = self.tab_mut(id) {
+            tab.translated = true;
+            tab.tr_inflight = 0;
         }
         self.dirty = true;
     }
