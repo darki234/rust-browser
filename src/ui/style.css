@@ -428,7 +428,6 @@ body.inprivate #winctl { color: #f2efff; }
   color: var(--accent);
   font-size: 12px;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
   transition: background .15s;
 }
 #zoombadge.show { display: block; }
@@ -531,13 +530,13 @@ body.inprivate #winctl { color: #f2efff; }
   gap: 8px;
   padding: 7px 12px;
   border-radius: 999px;
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   color: var(--muted);
-  transition: background .15s, color .15s, border-color .15s;
+  transition: background .15s, color .15s;
 }
 .tm-chip:hover { background: var(--hover); }
 .tm-chip .tm-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--press); transition: background .15s; }
-.tm-chip.on { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.tm-chip.on { color: var(--text); background: var(--hover); }
 .tm-chip.on .tm-dot { background: var(--accent); }
 
 /* все вкладки: кнопка появляется, когда вкладки не помещаются */
@@ -870,7 +869,6 @@ body[data-wall="image"] #wallbtn { color: #fff; background: rgba(0, 0, 0, .3); b
 #clock {
   font: 200 clamp(56px, 11vw, 104px)/1 "Segoe UI Variable Display", "Segoe UI", sans-serif;
   letter-spacing: -.03em;
-  font-variant-numeric: tabular-nums;
 }
 #date { margin-top: 8px; font-size: 15px; color: var(--muted); }
 
@@ -1041,7 +1039,7 @@ body.tiles-l #tiles { width: min(1000px, 100%); }
   color: var(--muted);
   font-size: 12px;
 }
-#stat b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+#stat b { color: var(--text); font-weight: 600; }
 
 /* ---------- слой поверх страницы ---------- */
 
@@ -1181,7 +1179,7 @@ body.tiles-l #tiles { width: min(1000px, 100%); }
 .stagger .row, .stagger .card { animation: rise .32s var(--ease) backwards; animation-delay: calc(min(var(--i, 0), 16) * 18ms); }
 .row:hover { background: var(--hover); }
 .row.gone { opacity: 0; transform: translateX(24px); height: 0; pointer-events: none; }
-.row .time { flex: none; width: 40px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.row .time { flex: none; width: 40px; color: var(--muted); }
 .row .t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row .u { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .row .acts { flex: none; display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
@@ -1209,7 +1207,7 @@ body.tiles-l #tiles { width: min(1000px, 100%); }
 /* диспетчер вкладок */
 .tasksum { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 10px 12px; }
 .tasksum > div { flex: 1 1 140px; padding: 12px 16px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); }
-.tasksum b { display: block; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tasksum b { display: block; font-size: 20px; font-weight: 600; }
 .tasksum small { color: var(--muted); font-size: 12px; }
 .tasksum .battery { flex-basis: 100%; display: flex; align-items: center; gap: 8px; color: var(--gold); font-size: 12.5px; padding: 8px 14px; }
 .row.task .t { flex: 1 1 0; }

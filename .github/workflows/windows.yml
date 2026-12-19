@@ -1,0 +1,90 @@
+name: Windows
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check
+        shell: pwsh
+        run: |
+          $out = & cargo check --all-targets --message-format=short 2>&1 | Out-String
+          Write-Host $out
+          $errors = ($out -split "`n") | Where-Object { $_ -match 'error(\[|:)' } | Select-Object -First 12
+          foreach ($line in $errors) { Write-Host "::error::$($line.Trim())" }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Test
+        shell: pwsh
+        run: |
+          $out = & cargo test --release 2>&1 | Out-String
+          Write-Host $out
+          $bad = ($out -split "`n") | Where-Object { $_ -match '^test .* FAILED|panicked at|^test result: FAILED' } | Select-Object -First 12
+          foreach ($line in $bad) { Write-Host "::error::$($line.Trim())" }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Build release
+        shell: pwsh
+        run: |
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path "Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          Write-Host "Версия: $version"
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "Нет Inno Setup 6" }
+          & $iscc "/DAppVersion=$version" "installer\rust-browser.iss"
+          if ($LASTEXITCODE -ne 0) { throw "сборка установщика не удалась" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target\release\rust-browser.exe" "dist\RustBrowser-$version-portable.exe" -Force
+          $lines = Get-ChildItem dist -File | Where-Object { $_.Name -match $version } | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            '{0}  {1}' -f $hash, $_.Name
+          }
+          $lines | Set-Content -Encoding ascii "dist\SHA256SUMS-$version.txt"
+          Get-ChildItem dist | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $notes = "docs\release-$version.md"
+          if (Test-Path $notes) {
+            $body = Get-Content $notes -Raw -Encoding utf8
+          } else {
+            $prev = (git describe --tags --abbrev=0 "$env:TAG^" 2>$null)
+            if ($prev) { $log = git log --pretty=format:'- %s' "$prev..$env:TAG" } else { $log = git log --pretty=format:'- %s' -20 }
+            $body = "### Новое`n" + ($log -join "`n")
+          }
+          $tmp = Join-Path $env:RUNNER_TEMP "notes.md"
+          Set-Content -Path $tmp -Value $body -Encoding utf8
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG --target $env:GITHUB_SHA --title "Alloy $version" --notes-file $tmp
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          gh release upload $env:TAG (Get-ChildItem dist -File).FullName --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release view $env:TAG --json url --jq .url

@@ -102,6 +102,8 @@ pub enum Hotkey {
     SiteOnly,
     /// Разделить экран / убрать разделение.
     Split,
+    /// Ctrl+Shift+A — список всех вкладок с поиском.
+    AllTabs,
     Find,
     ZoomIn,
     ZoomOut,
@@ -170,6 +172,7 @@ impl Hotkey {
             (true, true, false) if letter('T') => Self::ReopenTab,
             (true, true, false) if letter('N') => Self::InPrivate,
             (true, true, false) if letter('O') => Self::Bookmarks,
+            (true, true, false) if letter('A') => Self::AllTabs,
             (true, true, false) if letter('B') => Self::FavBar,
             (true, true, false) if letter('L') => Self::PasteGo,
             (true, true, false) if letter('I') => Self::DevTools,
@@ -183,7 +186,7 @@ impl Hotkey {
 }
 
 /// Действия, которым можно назначить свои клавиши: (действие, id в настройках).
-pub const EDITABLE: [(Hotkey, &str); 31] = [
+pub const EDITABLE: [(Hotkey, &str); 32] = [
     (Hotkey::NewTab, "new_tab"), (Hotkey::CloseTab, "close_tab"), (Hotkey::ReopenTab, "reopen_tab"),
     (Hotkey::NewWindow, "new_window"), (Hotkey::InPrivate, "inprivate"), (Hotkey::FocusUrl, "focus_url"),
     (Hotkey::NextTab, "next_tab"), (Hotkey::PrevTab, "prev_tab"), (Hotkey::Reload, "reload"),
@@ -193,7 +196,7 @@ pub const EDITABLE: [(Hotkey, &str); 31] = [
     (Hotkey::Panel, "panel"), (Hotkey::Pip, "pip"), (Hotkey::Compact, "compact"), (Hotkey::SiteOnly, "site_only"), (Hotkey::Split, "split"),
     (Hotkey::Find, "find"), (Hotkey::ZoomIn, "zoom_in"), (Hotkey::ZoomOut, "zoom_out"),
     (Hotkey::Print, "print"), (Hotkey::DevTools, "devtools"), (Hotkey::FavBar, "favbar"),
-    (Hotkey::Fullscreen, "fullscreen"), (Hotkey::Menu, "menu"),
+    (Hotkey::Fullscreen, "fullscreen"), (Hotkey::Menu, "menu"), (Hotkey::AllTabs, "all_tabs"),
 ];
 
 pub fn hotkey_by_id(id: &str) -> Option<Hotkey> {
@@ -1475,6 +1478,8 @@ mod tests {
         assert_eq!(keys.resolve(key('T'), true, false, false), None);
         assert_eq!(keys.resolve(key('W'), true, false, false), Some(Hotkey::CloseTab));
         assert_eq!(hotkey_by_id("pip"), Some(Hotkey::Pip));
+        assert_eq!(hotkey_by_id("all_tabs"), Some(Hotkey::AllTabs));
+        assert_eq!(Hotkey::from_keys(key('A'), true, true, false), Some(Hotkey::AllTabs));
         assert_eq!(Hotkey::from_keys(0x1B, false, true, false), Some(Hotkey::TaskManager));
         assert_eq!(Hotkey::from_keys(key('E'), true, true, false), Some(Hotkey::Panel));
         assert_eq!(Hotkey::from_keys(0x09, true, false, false), Some(Hotkey::NextTab));

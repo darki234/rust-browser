@@ -112,6 +112,11 @@ pub struct Settings {
     pub tile_size: String,
     /// Живые обои двигаются всё время, а не только пока человек что-то делает.
     pub wallpaper_always: bool,
+    /// Сами переводить страницы на русский, если сайт не по-русски.
+    pub auto_translate: bool,
+    /// Стратегия Zapret (файл general*.bat) и автозапуск при входе в Windows.
+    pub zapret_strategy: String,
+    pub zapret_autostart: bool,
     /// "off" | "http" | "socks5"
     pub proxy_mode: String,
     pub proxy_host: String,
@@ -170,6 +175,9 @@ impl Default for Settings {
             newtab_layout: "clock".to_string(),
             tile_size: "m".to_string(),
             wallpaper_always: false,
+            auto_translate: false,
+            zapret_strategy: "general.bat".to_string(),
+            zapret_autostart: false,
             proxy_mode: "off".to_string(),
             proxy_host: String::new(),
             proxy_port: 0,

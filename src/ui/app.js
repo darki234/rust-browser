@@ -512,6 +512,24 @@ el.titlebar.addEventListener('mousedown', (event) => {
   if (event.detail === 2) send('maximize');
   else send('drag');
 });
+
+// двойной щелчок в текстовом поле выделяет слово (webkit делает это сам, но body{user-select:none}
+// и preventDefault на панели могут помешать — делаем явно)
+function wordAt(input, pos) {
+  const value = input.value;
+  if (pos >= value.length) return [value.length, value.length];
+  let start = pos, end = pos;
+  while (start > 0 && /[\p{L}\p{N}_'-]/u.test(value[start - 1])) start--;
+  while (end < value.length && /[\p{L}\p{N}_'-]/u.test(value[end])) end++;
+  if (start === end) end = Math.min(value.length, start + 1);
+  return [start, end];
+}
+document.addEventListener('dblclick', (event) => {
+  const input = event.target.closest && event.target.closest('input[type=text], input[type=number], textarea');
+  if (!input) return;
+  const [start, end] = wordAt(input, input.selectionStart ?? 0);
+  input.setSelectionRange(start, end);
+});
 for (const edge of document.querySelectorAll('.rz')) {
   edge.addEventListener('mousedown', (event) => {
     if (event.button === 0) send('resize', { dir: edge.dataset.dir });
@@ -1167,10 +1185,20 @@ function setFix(seq, fix) {
   if (fix && lastSuggest.seq === seq) setSuggestions(seq, lastSuggest.list);
 }
 
-function setSuggestions(seq, list) {
+let lastNetSuggest = { seq: -1, list: [] };
+function setNetSuggestions(seq, list) {
+  if (!Array.isArray(list) || !list.length) return;
+  lastNetSuggest = { seq, list };
+  if (lastSuggest.seq === seq) setSuggestions(seq, lastSuggest.list, true);
+}
+
+function setSuggestions(seq, list, keepNet = false) {
   const text = el.url.value.trim();
   if (seq !== suggestSeq || document.activeElement !== el.url || !text) return;
+  if (!keepNet && lastNetSuggest.seq !== seq) lastNetSuggest = { seq, list: [] };
   lastSuggest = { seq, list };
+  // сеть отвечает чуть позже: строки поисковика — после своих закладок и журнала
+  const net = lastNetSuggest.seq === seq ? lastNetSuggest.list.filter((q) => !list.some((i) => (i.title || i.url) === q)) : [];
   const fix = lastFix.seq === seq ? lastFix.fix : null;
 
   // Первая строка — то, что произойдёт по Enter с набранным текстом.
@@ -1180,6 +1208,7 @@ function setSuggestions(seq, list) {
     ...(fix ? [{ url: fix.text, title: fix.kind === 'layout' ? 'другая раскладка' : 'исправлена опечатка', kind: 'search', fix: true }] : []),
     { url: text, title: looksLikeUrl ? 'Открыть адрес' : `Искать в ${engineName()}`, kind: looksLikeUrl ? 'globe' : 'search', typed: true },
     ...list.map((item) => ({ ...item, kind: item.kind === 'bookmark' ? 'star' : 'clock' })),
+    ...net.map((q) => ({ url: q, title: q, kind: 'search', net: true })),
   ];
   // Список выезжает с анимацией только при первом появлении. Дальше, пока человек
   // печатает, строки меняются на месте, а новые лишь мягко проявляются — без мигания.
@@ -1193,7 +1222,7 @@ function setSuggestions(seq, list) {
     const node = h('div', { class: 'sug' + motion + (row.fix ? ' fix sel' : ''), style: `--i:${index}` },
       h('span', { class: row.kind === 'star' ? 'kind bookmark' : 'kind' }, icon(row.kind, 15)),
       h('span', { class: 't' }, row.typed ? text : row.fix ? row.url : row.title || prettyUrl(row.url)),
-      h('span', { class: 'u' }, row.typed || row.fix ? `— ${row.title}` : prettyUrl(row.url)),
+      h('span', { class: 'u' }, row.typed ? `— ${row.title}` : row.fix ? `— ${row.title}` : row.net ? `— ${engineName()}` : prettyUrl(row.url)),
     );
     // mousedown, а не click: иначе поле потеряет фокус раньше, чем сработает нажатие.
     node.addEventListener('mousedown', (event) => {
@@ -2114,7 +2143,8 @@ function item({ icon: name, label, kb, onClick, disabled, check, danger, keep })
 const sep = () => h('div', { class: 'sep' });
 
 async function showMenu(kind, nodes, place) {
-  if (layerKind === 'hub') closeHub(true);
+  // меню поля ввода открывается поверх библиотеки (правка названия, поиск в настройках) — её не закрываем
+  if (layerKind === 'hub' && kind !== 'input') closeHub(true);
   menuKind = kind;
   el.menu.classList.remove('closing', 'open');
   el.menu.replaceChildren(...nodes);
@@ -2148,6 +2178,13 @@ function closeMenu() {
   el.catcher.classList.remove('open');
   el.menu.classList.add('closing');
   setTimeout(() => el.menu.classList.remove('open', 'closing'), 120);
+  // меню поля ввода поверх библиотеки: закрылось меню — остаётся библиотека
+  if (layerKind === 'menu' && hubSection) {
+    layerKind = 'hub';
+    reportHubShape();
+    if (kind === 'input' && menuInput) menuInput.focus();
+    return;
+  }
   if (layerKind === 'menu') releaseLayer(120, kind !== 'input');
   if (kind === 'input' && menuInput) menuInput.focus();
 }
@@ -2406,7 +2443,9 @@ function reportHubShape() {
   // вырез чуть внутри скругления, чтобы за краем не мелькал фон окна
   const cut = (x, y, w, hgt, radius = 0) => [Math.round(x), Math.round(y), Math.round(w) - (radius ? 1 : 0), Math.round(hgt) - (radius ? 1 : 0), radius ? radius + 1 : 0];
   const rect = (node, radius = 0) => { const b = node.getBoundingClientRect(); return cut(b.left, b.top, b.width, b.height, radius); };
-  const hubOpen = hubSection && layerKind === 'hub' && !menuKind && el.layer.classList.contains('open');
+  // меню поля ввода поверх библиотеки: видны и библиотека, и меню
+  const onLayer = layerKind === 'hub' || layerKind === 'menu';
+  const hubOpen = hubSection && onLayer && el.layer.classList.contains('open') && !el.layer.classList.contains('closing');
   // меню (три точки, меню вкладки…) — по его настоящему месту, без анимации появления (scale)
   const menuOpen = menuKind && layerKind === 'menu' && el.menu.classList.contains('open') && !el.menu.classList.contains('closing');
   // заставка (показ из параметров) идёт на всё окно — без выреза
@@ -2680,6 +2719,53 @@ function ubolButton() {
   return button;
 }
 
+/** Обход блокировок Zapret: установка набора Flowseal (GitHub) и запуск стратегии. */
+function zapretCard() {
+  const info = () => S.zapret || { installed: false, version: '', running: false, strategies: [], strategy: '', autostart: false };
+  const status = h('small', {});
+  const install = h('button', { class: 'text-btn primary', onclick: () => {
+    install.disabled = true;
+    install.textContent = 'Скачиваю…';
+    send('zapret_install');
+  } }, 'Установить');
+  const start = h('button', { class: 'text-btn primary', onclick: () => send(info().running ? 'zapret_stop' : 'zapret_start') }, 'Запустить');
+  const network = h('button', { class: 'text-btn outline', onclick: () => { settingsCat = 'privacy'; openHub('settings'); } }, 'Прокси и сеть');
+  const strategyRow = h('div', { class: 'set' }, h('div', { class: 'label' }, 'Стратегия', h('small', {}, 'Набор правил из архива: general.bat — общая, ALT-варианты — если сайты не открываются')),
+    h('div', { class: 'controls' }, h('input', { type: 'text', class: 'field', id: 'zapretstrategy', placeholder: 'general.bat', spellcheck: 'false', value: info().strategy || 'general.bat' })));
+  const strategy = strategyRow.querySelector('input');
+  const applyStrategy = () => send('zapret_set', { key: 'strategy', value: strategy.value.trim() });
+  strategy.addEventListener('change', applyStrategy);
+  strategy.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyStrategy(); });
+  const autostart = toggle(() => info().autostart, (value) => send('zapret_set', { key: 'autostart', value }));
+  const autostartRow = setting('Запускать при входе в Windows', 'Задача планировщика от имени администратора — обход заработает сразу после входа', autostart);
+  const azList = h('div', {});
+  settingsUpdaters.push(() => {
+    const z = info();
+    status.textContent = !z.installed
+      ? 'Zapret не установлен: понадобится интернет, около 2 МБ, права администратора для запуска'
+      : `${z.version ? 'Набор ' + z.version + ' · ' : ''}${z.running ? 'обход работает' : 'обход остановлен'}`;
+    install.style.display = z.installed ? 'none' : '';
+    install.disabled = false;
+    install.textContent = 'Установить';
+    start.style.display = z.installed ? '' : 'none';
+    start.textContent = z.running ? 'Остановить' : 'Запустить';
+    start.classList.toggle('primary', !z.running);
+    start.classList.toggle('outline', z.running);
+    if (document.activeElement !== strategy) strategy.value = z.strategy || 'general.bat';
+    strategyRow.style.display = z.installed ? '' : 'none';
+    autostartRow.style.display = z.installed ? '' : 'none';
+    if (!azList.dataset.done && z.strategies.length) {
+      azList.replaceChildren(h('datalist', { id: 'zapretlist' }, ...z.strategies.map((n) => h('option', { value: n }))));
+      azList.dataset.done = '1';
+      strategy.setAttribute('list', 'zapretlist');
+    }
+  });
+  return h('div', { class: 'card' }, h('h2', {}, 'Обход блокировок Zapret'),
+    h('div', { class: 'ext-hint acc-intro' }, 'Открывает Discord, YouTube и другие заблокированные сайты. Набор Flowseal/zapret-discord-youtube скачивается с GitHub в папку браузера; при запуске Windows спросит права администратора. Антивирус может ругаться на WinDivert — это нормально для обхода DPI'),
+    h('div', { class: 'set' }, h('div', { class: 'label' }, 'Состояние', status), h('div', { class: 'controls' }, install, start, network)),
+    strategyRow, azList, autostartRow);
+}
+
 function proxyCard() {
   let mode = S.settings.proxyMode || 'off';
   const modeSeg = segmented([['off', 'Без прокси'], ['http', 'HTTP'], ['socks5', 'SOCKS5']],
@@ -2799,7 +2885,12 @@ const SETTINGS_CATS = [
           () => S.settings.restoreSession, (value) => set('restore_session', value)))),
     h('div', { class: 'card' }, h('h2', {}, 'Поиск'),
       setting('Поисковая система', 'Для адресной строки и строки поиска на новой вкладке',
-        segmented(S.engines.map((e) => [e.id, e.name]), () => S.search, (value) => set('search', value)))),
+        segmented(S.engines.map((e) => [e.id, e.name]), () => S.search, (value) => set('search', value))),
+      setting('Переводить страницы сами', 'Сайты не на русском языке сразу переводятся на месте — как кнопкой «Перевести». Оригинал всегда можно вернуть той же кнопкой',
+        toggle(() => S.settings.autoTranslate, (value) => set('auto_translate', value)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Данные браузера'),
+      setting('Папка с данными', 'Профиль, избранное, история, пароли и обои — всё хранится здесь на этом компьютере',
+        h('button', { class: 'text-btn outline', onclick: () => send('open_data_dir') }, 'Открыть папку'))),
     h('div', { class: 'card' }, h('h2', {}, 'Загрузки'),
       setting('Папка для загрузок', () => S.settings.downloadDir || `${S.settings.defaultDownloadDir} (по умолчанию)`,
         h('button', { class: 'text-btn outline', onclick: () => send('open_download_dir') }, 'Открыть'),
@@ -2866,6 +2957,7 @@ const SETTINGS_CATS = [
       setting('Данные сайтов', 'Файлы cookie и кэш — вы выйдете из аккаунтов',
         confirmButton('Удалить', 'Точно удалить?', () => send('clear_data')))),
     proxyCard(),
+    zapretCard(),
   ]],
   ['perf', 'Производительность', () => [
     h('div', { class: 'card' }, h('h2', {}, 'Производительность'),
@@ -3093,6 +3185,7 @@ window.ui = {
   widgetData,
   mobileQr: (info) => { mobileQrInfo = info; settingsUpdaters.forEach((update) => update()); },
   setSuggestions,
+  setNetSuggestions,
   setFix,
   setHistory,
   setBackdrop,
@@ -3102,6 +3195,7 @@ window.ui = {
   focusUrl,
   openHub,
   openMenu: () => (menuKind === 'main' ? closeMenu() : openMainMenu()),
+  openAllTabs: () => (menuKind === 'alltabs' ? closeMenu() : openAllTabs()),
   openFind,
   closeFind: () => closeFind(false),
   setFind,
@@ -3584,7 +3678,8 @@ function davCard(a) {
 const MYBTN_PRESETS = [
   ['Яндекс Музыка', 'https://music.yandex.ru/'], ['VK Музыка', 'https://vk.com/audio'],
   ['YouTube Music', 'https://music.youtube.com/'], ['YouTube', 'https://www.youtube.com/'],
-  ['Telegram', 'https://web.telegram.org/k/'], ['ChatGPT', 'https://chatgpt.com/'],
+  ['Telegram', 'https://web.telegram.org/k/'], ['VK', 'https://vk.com/'], ['MAX', 'https://web.max.ru/'],
+  ['ChatGPT', 'https://chatgpt.com/'], ['GigaChat', 'https://giga.chat/'], ['DeepSeek', 'https://chat.deepseek.com/'],
   ['Кинопоиск', 'https://www.kinopoisk.ru/'], ['Яндекс Почта', 'https://mail.yandex.ru/'],
   ['Gmail', 'https://mail.google.com/'], ['Переводчик', 'https://translate.yandex.ru/'],
 ];
@@ -3956,6 +4051,7 @@ const KEY_ACTIONS = [
   ['favbar', 'Панель избранного', 'Ctrl+Shift+B'], ['task_manager', 'Диспетчер вкладок', 'Shift+Esc'],
   ['panel', 'Боковая панель', 'Ctrl+Shift+E'], ['pip', 'Картинка в картинке', 'Alt+P'],
   ['compact', 'Компактный режим', 'Ctrl+Shift+K'], ['site_only', 'Только сайт', 'Ctrl+Shift+F'], ['split', 'Разделить экран', '—'],
+  ['all_tabs', 'Все вкладки', 'Ctrl+Shift+A'],
   ['paste_go', 'Вставить и перейти', 'Ctrl+Shift+L'], ['menu', 'Меню', 'Alt+F'],
 ];
 const KEY_NAMES = { 37: '←', 38: '↑', 39: '→', 40: '↓', 32: 'Пробел', 13: 'Enter', 9: 'Tab', 27: 'Esc', 46: 'Del', 8: 'Backspace',

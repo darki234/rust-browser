@@ -10,12 +10,14 @@ mod pages;
 mod passwords;
 mod webstore;
 mod spell;
+mod suggest;
 mod sync;
 mod icons;
 mod autofill;
 mod installer;
 mod store;
 mod system;
+mod zapret;
 
 use std::{
     collections::HashMap,
@@ -55,9 +57,8 @@ const PUSH_INTERVAL: Duration = Duration::from_millis(40);
 const SLEEP_CHECK: Duration = Duration::from_secs(30);
 
 /// Поисковые системы: идентификатор, название, адрес запроса. Первая — по умолчанию.
-const ENGINES: [(&str, &str, &str); 4] = [
+const ENGINES: [(&str, &str, &str); 3] = [
     ("google", "Google", "https://www.google.com/search?q="),
-    ("bing", "Bing", "https://www.bing.com/search?q="),
     ("yandex", "Яндекс", "https://yandex.ru/search/?text="),
     ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
 ];
@@ -188,6 +189,8 @@ pub enum UserEvent {
     WidgetData(String),
     /// Исправленный запрос адресной строки (номер запроса, исправление).
     SpellFix(u64, Option<(String, spell::Fix)>),
+    /// Подсказки из поисковой системы: номер запроса и строки.
+    NetSuggest(u64, Vec<String>),
     ExtPopupMeasure,
     ExtPopupSize(f64, f64),
     /// Итог проверки паролей на утечки, повторы и простоту.
@@ -222,6 +225,10 @@ pub enum UserEvent {
     FaviconImage(u32, Vec<u8>),
     /// Тихий повтор загрузки после обрыва связи: (вкладка, адрес).
     RetryLoad(u32, String),
+    /// Zapret установлен (версия) или ошибка установки.
+    ZapretInstalled(Result<String, String>),
+    /// Обход Zapret запущен или остановлен.
+    ZapretStatus(bool),
 }
 
 pub enum DownloadEvent {
@@ -407,6 +414,7 @@ struct App {
     shape_height: std::cell::Cell<f64>,
     /// Исправление опечаток и раскладки — в своём потоке.
     spell: spell::Worker,
+    net_suggest: suggest::Worker,
     /// Версии снимков вкладок: интерфейс по ним понимает, что картинка обновилась.
     shot_versions: HashMap<u32, u32>,
     /// Найденные браузеры с расширениями: (название, сколько можно перенести).
@@ -520,6 +528,8 @@ struct App {
     /// «Только сайт»: панели спрятаны до наведения на верх окна (на время сеанса).
     site_only: bool,
     tasks_sent: std::cell::RefCell<String>,
+    /// Zapret сейчас запущен (обновляет фоновая проверка).
+    zapret_running: bool,
     quit: bool,
 }
 
@@ -614,6 +624,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = proxy.send_event(UserEvent::SpellFix(seq, fix));
         })
     };
+    let net_suggest = {
+        let proxy = proxy.clone();
+        suggest::Worker::start(move |seq, list| {
+            let _ = proxy.send_event(UserEvent::NetSuggest(seq, list));
+        })
+    };
     let ui = build_ui(&window, proxy.clone(), &mut web_context, keys.clone(), inprivate, dark, &splash, network.clone())?;
     let vault: passwords::Vault = store.read_named("passwords.json");
 
@@ -645,6 +661,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         peek: None,
         shape_height: std::cell::Cell::new(-1.0),
         spell,
+        net_suggest,
         shot_versions: HashMap::new(),
         ext_browsers: Vec::new(),
         ext_quiet: Default::default(),
@@ -710,6 +727,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         minimized: false,
         site_only: false,
         tasks_sent: Default::default(),
+        zapret_running: false,
         quit: false,
     };
     app.apply_theme();
@@ -1605,7 +1623,8 @@ impl App {
         self.prune_groups();
 
         if self.tabs.is_empty() {
-            self.quit = true;
+            // последняя вкладка закрыта — остаёмся в браузере на новой вкладке
+            self.new_tab(None);
             return;
         }
         if self.active == id {
@@ -1959,9 +1978,29 @@ impl App {
                     let _ = webview.evaluate_script(&format!("window.__rbTranslated && __rbTranslated({reply})"));
                 }
             }
+            UserEvent::ZapretInstalled(result) => {
+                let (text, refresh) = match &result {
+                    Ok(version) => (format!("Zapret установлен ({version})"), true),
+                    Err(error) => (format!("Zapret не установлен: {error}"), false),
+                };
+                let _ = self.ui.evaluate_script(&format!("ui.toast({text:?})"));
+                if refresh {
+                    self.dirty = true;
+                }
+            }
+            UserEvent::ZapretStatus(running) => {
+                if self.zapret_running != running {
+                    self.zapret_running = running;
+                    self.dirty = true;
+                }
+            }
             UserEvent::SpellFix(seq, fix) => {
                 let fix = fix.map_or(Value::Null, |(text, kind)| json!({ "text": text, "kind": kind.as_str() }));
                 let _ = self.ui.evaluate_script(&format!("ui.setFix({seq}, {fix})"));
+            }
+            UserEvent::NetSuggest(seq, list) => {
+                let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
+                let _ = self.ui.evaluate_script(&format!("ui.setNetSuggestions({seq}, {json})"));
             }
             UserEvent::HistoryChanged(id) => self.sync_location(id),
             UserEvent::NewTabRequested(url, true) => self.new_background_tab(&url),
@@ -2115,6 +2154,7 @@ impl App {
                         self.dirty = true;
                     }
                 }
+                self.maybe_auto_translate(id);
             }
             UserEvent::IconSaved => {
                 let _ = self.ui.evaluate_script("ui.iconsUpdated()");
@@ -2366,6 +2406,10 @@ impl App {
             Hotkey::Menu => {
                 let _ = self.ui.focus();
                 let _ = self.ui.evaluate_script("ui.openMenu()");
+            }
+            Hotkey::AllTabs => {
+                let _ = self.ui.focus();
+                let _ = self.ui.evaluate_script("ui.openAllTabs()");
             }
             Hotkey::Escape => {
                 if self.keys.find_open.load(Ordering::Relaxed) {
@@ -2652,6 +2696,8 @@ impl App {
             }
             "search" => {
                 if let Some(id) = value.as_str() {
+                    // старые настройки могли хранить Bing — он убран, берём систему по умолчанию
+                    let id = if id == "bing" { ENGINES[0].0 } else { id };
                     if ENGINES.iter().any(|(engine, ..)| *engine == id) {
                         settings.search = id.to_string();
                     }
@@ -2686,6 +2732,19 @@ impl App {
             "tint_frame" => settings.tint_frame = value.as_bool().unwrap_or(settings.tint_frame),
             "wallpaper_always" => {
                 settings.wallpaper_always = value.as_bool().unwrap_or(settings.wallpaper_always)
+            }
+            "auto_translate" => {
+                self.store.settings.auto_translate = value.as_bool().unwrap_or(self.store.settings.auto_translate);
+                let now = self.store.settings.auto_translate;
+                self.store.save_settings();
+                self.dirty = true;
+                // включили — переводим ту же страницу, если она не по-русски
+                if now {
+                    if let Some(id) = self.active_tab().map(|t| t.id) {
+                        self.maybe_auto_translate(id);
+                    }
+                }
+                return;
             }
             "motion" | "bar_style" | "newtab_layout" | "splash" | "tile_size" => {
                 let allowed: &[&str] = match key {
@@ -2744,7 +2803,7 @@ impl App {
                     settings.process_limit = limit as u32;
                 }
             }
-            "left_click_background" => {
+            "left_click_background" | "links_background" => {
                 settings.left_click_background = value.as_bool().unwrap_or(settings.left_click_background);
                 LEFT_CLICK_BACKGROUND.store(settings.left_click_background, Ordering::Relaxed);
             }
@@ -3550,6 +3609,8 @@ impl App {
                 self.spell.ask(number("seq") as u64, &query);
                 let script = format!("ui.setSuggestions({}, {json})", number("seq"));
                 let _ = self.ui.evaluate_script(&script);
+                // подсказки поисковой системы досчитает фоновый поток и пришлёт отдельно
+                self.net_suggest.ask(number("seq") as u64, &self.store.settings.search, &query);
             }
 
             // библиотека
@@ -3705,6 +3766,9 @@ impl App {
                 self.store.save_settings();
                 self.dirty = true;
             }
+            "open_data_dir" => {
+                platform::open_path(&data_dir().to_string_lossy());
+            }
             "open_download_dir" => {
                 let mut dir = self.store.settings.download_dir.clone();
                 if dir.is_empty() {
@@ -3716,6 +3780,83 @@ impl App {
                 // Профиль общий для всех вкладок, поэтому хватает одного вызова.
                 let _ = self.ui.clear_all_browsing_data();
                 let _ = self.ui.evaluate_script("ui.dataCleared()");
+            }
+            // ---------- Zapret: обход блокировок ----------
+            "zapret_install" => {
+                let dir = zapret::dir_in(&data_dir());
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let result = zapret::install(&dir);
+                    let _ = proxy.send_event(UserEvent::ZapretInstalled(result));
+                });
+            }
+            "zapret_start" | "zapret_stop" => {
+                let dir = zapret::dir_in(&data_dir());
+                let started = message["cmd"] == "zapret_start";
+                let strategy = self.store.settings.zapret_strategy.clone();
+                let mut error = None;
+                if started {
+                    if let Err(e) = zapret::start(&dir, &strategy) {
+                        error = Some(format!("Zapret не запустился: {e}"));
+                    }
+                } else if let Err(e) = zapret::stop() {
+                    error = Some(e);
+                }
+                if let Some(text) = error {
+                    let _ = self.ui.evaluate_script(&format!("ui.toast({text:?})"));
+                }
+                // статус winws2.exe проверяем чуть позже: процесс поднимается не мгновенно
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1800));
+                    let _ = proxy.send_event(UserEvent::ZapretStatus(zapret::running()));
+                });
+            }
+            "zapret_refresh" => {
+                let proxy = self.proxy.clone();
+                let running = self.zapret_running;
+                std::thread::spawn(move || {
+                    let now = zapret::running();
+                    if now != running {
+                        let _ = proxy.send_event(UserEvent::ZapretStatus(now));
+                    }
+                });
+            }
+            "zapret_set" => {
+                let key = text("key");
+                let value = message["value"].clone();
+                let dir = zapret::dir_in(&data_dir());
+                match key.as_str() {
+                    "strategy" => {
+                        let name = value.as_str().unwrap_or("").to_string();
+                        if zapret::strategies(&dir).iter().any(|s| *s == name) {
+                            self.store.settings.zapret_strategy = name.clone();
+                            // задача автозапуска указывает на файл стратегии — перенастраиваем
+                            if self.store.settings.zapret_autostart {
+                                if let Err(e) = zapret::set_autostart(&dir, &name, true) {
+                                    let text = format!("Автозапуск не перенастроен: {e}");
+                                    let _ = self.ui.evaluate_script(&format!("ui.toast({text:?})"));
+                                }
+                            }
+                        } else {
+                            let _ = self.ui.evaluate_script("ui.toast('Такой стратегии нет в установленном наборе')");
+                            return;
+                        }
+                    }
+                    "autostart" => {
+                        let on = value.as_bool().unwrap_or(false);
+                        let strategy = self.store.settings.zapret_strategy.clone();
+                        if let Err(e) = zapret::set_autostart(&dir, &strategy, on) {
+                            let text = format!("Автозапуск не настроен: {e}");
+                            let _ = self.ui.evaluate_script(&format!("ui.toast({text:?})"));
+                            return;
+                        }
+                        self.store.settings.zapret_autostart = on;
+                    }
+                    _ => return,
+                }
+                self.store.save_settings();
+                self.dirty = true;
             }
             _ => {}
         }
@@ -3909,6 +4050,13 @@ impl App {
             }
             self.sleep_background_tabs();
             self.refresh_processes(false);
+            // Zapret могли запустить или остановить в обход браузера
+            if zapret::installed(&zapret::dir_in(&data_dir())) {
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let _ = proxy.send_event(UserEvent::ZapretStatus(zapret::running()));
+                });
+            }
         }
     }
 
@@ -4104,6 +4252,7 @@ impl App {
                 "newtabLayout": settings.newtab_layout,
                 "tileSize": settings.tile_size,
                 "wallpaperAlways": settings.wallpaper_always,
+                "autoTranslate": settings.auto_translate,
                 "proxyMode": settings.proxy_mode,
                 "proxyHost": settings.proxy_host,
                 "proxyPort": settings.proxy_port,
@@ -4143,13 +4292,21 @@ impl App {
                 "version": env!("CARGO_PKG_VERSION"),
             }),
             "extBrowsers": self.ext_browsers,
+            "zapret": {
+                "installed": zapret::installed(&zapret::dir_in(&data_dir())),
+                "version": zapret::version(&zapret::dir_in(&data_dir())),
+                "running": self.zapret_running,
+                "strategies": zapret::strategies(&zapret::dir_in(&data_dir())),
+                "strategy": settings.zapret_strategy,
+                "autostart": settings.zapret_autostart,
+            },
             "dark": self.dark(),
             "maximized": self.maximized,
             "fullscreen": self.is_fullscreen(),
         });
         let mut state = state;
         if let Value::Object(fields) = &mut state {
-            for key in ["bookmarks", "widgets", "downloads", "engines", "settings", "logins", "pwNever", "extensions", "extBrowsers", "autofill"] {
+            for key in ["bookmarks", "widgets", "downloads", "engines", "settings", "logins", "pwNever", "extensions", "extBrowsers", "autofill", "zapret"] {
                 let Some(value) = fields.get(key) else { continue };
                 let text = value.to_string();
                 if self.sent.get(key) == Some(&text) {
@@ -4378,6 +4535,31 @@ impl App {
                 platform::set_document_script(webview, &tab.dark_script, Some(&script));
                 let _ = webview.evaluate_script(&script);
             }
+        }
+        self.dirty = true;
+    }
+
+    /// Автоперевод страницы: включён в параметрах, сайт на другом языке — переводим на месте.
+    fn maybe_auto_translate(&mut self, id: u32) {
+        if !self.store.settings.auto_translate {
+            return;
+        }
+        let Some(tab) = self.tab(id) else { return };
+        let lang = tab.lang.to_ascii_lowercase();
+        let foreign = lang.starts_with("en") || lang.starts_with("de") || lang.starts_with("fr")
+            || lang.starts_with("es") || lang.starts_with("it") || lang.starts_with("pt")
+            || lang.starts_with("tr") || lang.starts_with("pl") || lang.starts_with("nl")
+            || lang.starts_with("ja") || lang.starts_with("ko") || lang.starts_with("zh")
+            || lang.starts_with("uk") || lang.starts_with("sv") || lang.starts_with("cs");
+        if !foreign || tab.translated || tab.url.is_empty() || !tab.url.starts_with("http") {
+            return;
+        }
+        if let Some(webview) = &tab.webview {
+            let _ = webview.evaluate_script("window.__rbTrPage && __rbTrPage()");
+        }
+        if let Some(tab) = self.tab_mut(id) {
+            tab.translated = true;
+            tab.tr_inflight = 0;
         }
         self.dirty = true;
     }
@@ -6734,7 +6916,7 @@ mod tests {
         );
         assert_eq!(to_url("a b", search_url("google")), "https://www.google.com/search?q=a%20b");
         // Адреса от выбора поисковика не зависят.
-        assert_eq!(to_url("example.com", search_url("bing")), "https://example.com");
+        assert_eq!(to_url("example.com", search_url("duckduckgo")), "https://example.com");
     }
 
     #[test]
