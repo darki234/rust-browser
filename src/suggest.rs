@@ -84,7 +84,8 @@ mod tests {
     fn parses_firefox_format() {
         let body = br#"["kot",["\u043a\u043e\u0442\u044b","\u043a\u043e\u0442 \u043c\u0443\u0437\u044b\u043a\u0430","kot"]]"#;
         assert_eq!(parse(body, "kot"), vec!["коты", "кот музыка"]);
-        assert_eq!(parse(body, "кот"), vec!["коты", "кот музыка"]);
+        // набранное слово, даже в другой раскладке, в подсказках не повторяется
+        assert_eq!(parse(body, "кот"), vec!["коты", "кот музыка", "kot"]);
         assert!(parse(b"not json", "x").is_empty());
     }
 
