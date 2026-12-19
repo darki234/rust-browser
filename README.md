@@ -46,8 +46,8 @@
 ### Выпуск новой версии
 
 1. Поднять `version` в `Cargo.toml`.
-2. `powershell -ExecutionPolicy Bypass -File installeruild.ps1` (нужен [Inno Setup 6](https://jrsoftware.org/isinfo.php): `winget install JRSoftware.InnoSetup`) — всё нужное появится в `dist`.
-3. Создать релиз с тегом `v<версия>` и приложить три файла из `dist`: установщик, `…-portable.exe` (по нему обновляются установленные копии) и `.apk`.
+2. Поставить тег `v<версия>` и отправить его на GitHub — сборка `Windows` в GitHub Actions сама прогонит тесты, соберёт установщик и `…-portable.exe`, создаст релиз и приложит файлы.
+3. Локально, если нужно: `powershell -ExecutionPolicy Bypass -File installer/build.ps1` (нужен [Inno Setup 6](https://jrsoftware.org/isinfo.php): `winget install JRSoftware.InnoSetup`) — всё нужное появится в `dist`. APK собирается отдельно на машине с ключом `android/rustbrowser.keystore` и прикладывается к релизу вручную.
 
 ## 🚀 Сборка
 
