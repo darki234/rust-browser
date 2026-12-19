@@ -2719,6 +2719,53 @@ function ubolButton() {
   return button;
 }
 
+/** Обход блокировок Zapret: установка набора Flowseal (GitHub) и запуск стратегии. */
+function zapretCard() {
+  const info = () => S.zapret || { installed: false, version: '', running: false, strategies: [], strategy: '', autostart: false };
+  const status = h('small', {});
+  const install = h('button', { class: 'text-btn primary', onclick: () => {
+    install.disabled = true;
+    install.textContent = 'Скачиваю…';
+    send('zapret_install');
+  } }, 'Установить');
+  const start = h('button', { class: 'text-btn primary', onclick: () => send(info().running ? 'zapret_stop' : 'zapret_start') }, 'Запустить');
+  const network = h('button', { class: 'text-btn outline', onclick: () => { settingsCat = 'privacy'; openHub('settings'); } }, 'Прокси и сеть');
+  const strategyRow = h('div', { class: 'set' }, h('div', { class: 'label' }, 'Стратегия', h('small', {}, 'Набор правил из архива: general.bat — общая, ALT-варианты — если сайты не открываются')),
+    h('div', { class: 'controls' }, h('input', { type: 'text', class: 'field', id: 'zapretstrategy', placeholder: 'general.bat', spellcheck: 'false', value: info().strategy || 'general.bat' })));
+  const strategy = strategyRow.querySelector('input');
+  const applyStrategy = () => send('zapret_set', { key: 'strategy', value: strategy.value.trim() });
+  strategy.addEventListener('change', applyStrategy);
+  strategy.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyStrategy(); });
+  const autostart = toggle(() => info().autostart, (value) => send('zapret_set', { key: 'autostart', value }));
+  const autostartRow = setting('Запускать при входе в Windows', 'Задача планировщика от имени администратора — обход заработает сразу после входа', autostart);
+  settingsUpdaters.push(() => {
+    const z = info();
+    status.textContent = !z.installed
+      ? 'Zapret не установлен: понадобится интернет, около 2 МБ, права администратора для запуска'
+      : `${z.version ? 'Набор ' + z.version + ' · ' : ''}${z.running ? 'обход работает' : 'обход остановлен'}`;
+    install.style.display = z.installed ? 'none' : '';
+    install.disabled = false;
+    install.textContent = 'Установить';
+    start.style.display = z.installed ? '' : 'none';
+    start.textContent = z.running ? 'Остановить' : 'Запустить';
+    start.classList.toggle('primary', !z.running);
+    start.classList.toggle('outline', z.running);
+    if (document.activeElement !== strategy) strategy.value = z.strategy || 'general.bat';
+    strategyRow.style.display = z.installed ? '' : 'none';
+    autostartRow.style.display = z.installed ? '' : 'none';
+    if (!azList.dataset.done && z.strategies.length) {
+      azList.replaceChildren(h('datalist', { id: 'zapretlist' }, ...z.strategies.map((n) => h('option', { value: n }))));
+      azList.dataset.done = '1';
+      strategy.setAttribute('list', 'zapretlist');
+    }
+  });
+  const azList = h('div', {});
+  return h('div', { class: 'card' }, h('h2', {}, 'Обход блокировок Zapret'),
+    h('div', { class: 'ext-hint acc-intro' }, 'Открывает Discord, YouTube и другие заблокированные сайты. Набор Flowseal/zapret-discord-youtube скачивается с GitHub в папку браузера; при запуске Windows спросит права администратора. Антивирус может ругаться на WinDivert — это нормально для обхода DPI'),
+    h('div', { class: 'set' }, h('div', { class: 'label' }, 'Состояние', status), h('div', { class: 'controls' }, install, start, network)),
+    strategyRow, azList, autostartRow);
+}
+
 function proxyCard() {
   let mode = S.settings.proxyMode || 'off';
   const modeSeg = segmented([['off', 'Без прокси'], ['http', 'HTTP'], ['socks5', 'SOCKS5']],
@@ -2907,6 +2954,7 @@ const SETTINGS_CATS = [
       setting('Данные сайтов', 'Файлы cookie и кэш — вы выйдете из аккаунтов',
         confirmButton('Удалить', 'Точно удалить?', () => send('clear_data')))),
     proxyCard(),
+    zapretCard(),
   ]],
   ['perf', 'Производительность', () => [
     h('div', { class: 'card' }, h('h2', {}, 'Производительность'),

@@ -17,6 +17,7 @@ mod autofill;
 mod installer;
 mod store;
 mod system;
+mod zapret;
 
 use std::{
     collections::HashMap,
@@ -224,6 +225,10 @@ pub enum UserEvent {
     FaviconImage(u32, Vec<u8>),
     /// Тихий повтор загрузки после обрыва связи: (вкладка, адрес).
     RetryLoad(u32, String),
+    /// Zapret установлен (версия) или ошибка установки.
+    ZapretInstalled(Result<String, String>),
+    /// Обход Zapret запущен или остановлен.
+    ZapretStatus(bool),
 }
 
 pub enum DownloadEvent {
@@ -523,6 +528,8 @@ struct App {
     /// «Только сайт»: панели спрятаны до наведения на верх окна (на время сеанса).
     site_only: bool,
     tasks_sent: std::cell::RefCell<String>,
+    /// Zapret сейчас запущен (обновляет фоновая проверка).
+    zapret_running: bool,
     quit: bool,
 }
 
@@ -720,6 +727,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         minimized: false,
         site_only: false,
         tasks_sent: Default::default(),
+        zapret_running: false,
         quit: false,
     };
     app.apply_theme();
@@ -1968,6 +1976,22 @@ impl App {
                 };
                 if let Some(webview) = self.tab(id).and_then(|t| t.webview.as_ref()) {
                     let _ = webview.evaluate_script(&format!("window.__rbTranslated && __rbTranslated({reply})"));
+                }
+            }
+            UserEvent::ZapretInstalled(result) => {
+                let (text, refresh) = match &result {
+                    Ok(version) => (format!("Zapret установлен ({version})"), true),
+                    Err(error) => (format!("Zapret не установлен: {error}"), false),
+                };
+                let _ = self.ui.evaluate_script(&format!("ui.toast({text:?})"));
+                if refresh {
+                    self.dirty = true;
+                }
+            }
+            UserEvent::ZapretStatus(running) => {
+                if self.zapret_running != running {
+                    self.zapret_running = running;
+                    self.dirty = true;
                 }
             }
             UserEvent::SpellFix(seq, fix) => {
@@ -3754,6 +3778,83 @@ impl App {
                 let _ = self.ui.clear_all_browsing_data();
                 let _ = self.ui.evaluate_script("ui.dataCleared()");
             }
+            // ---------- Zapret: обход блокировок ----------
+            "zapret_install" => {
+                let dir = zapret::dir_in(&data_dir());
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let result = zapret::install(&dir);
+                    let _ = proxy.send_event(UserEvent::ZapretInstalled(result));
+                });
+            }
+            "zapret_start" | "zapret_stop" => {
+                let dir = zapret::dir_in(&data_dir());
+                let started = message["cmd"] == "zapret_start";
+                let strategy = self.store.settings.zapret_strategy.clone();
+                let mut error = None;
+                if started {
+                    if let Err(e) = zapret::start(&dir, &strategy) {
+                        error = Some(format!("Zapret не запустился: {e}"));
+                    }
+                } else if let Err(e) = zapret::stop() {
+                    error = Some(e);
+                }
+                if let Some(text) = error {
+                    let _ = self.ui.evaluate_script(&format!("ui.toast({text:?})"));
+                }
+                // статус winws2.exe проверяем чуть позже: процесс поднимается не мгновенно
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1800));
+                    let _ = proxy.send_event(UserEvent::ZapretStatus(zapret::running()));
+                });
+            }
+            "zapret_refresh" => {
+                let proxy = self.proxy.clone();
+                let running = self.zapret_running;
+                std::thread::spawn(move || {
+                    let now = zapret::running();
+                    if now != running {
+                        let _ = proxy.send_event(UserEvent::ZapretStatus(now));
+                    }
+                });
+            }
+            "zapret_set" => {
+                let key = text("key");
+                let value = message["value"].clone();
+                let dir = zapret::dir_in(&data_dir());
+                match key.as_str() {
+                    "strategy" => {
+                        let name = value.as_str().unwrap_or("").to_string();
+                        if zapret::strategies(&dir).iter().any(|s| *s == name) {
+                            self.store.settings.zapret_strategy = name;
+                            // задача автозапуска указывает на файл стратегии — перенастраиваем
+                            if self.store.settings.zapret_autostart {
+                                if let Err(e) = zapret::set_autostart(&dir, &name, true) {
+                                    let text = format!("Автозапуск не перенастроен: {e}");
+                                    let _ = self.ui.evaluate_script(&format!("ui.toast({text:?})"));
+                                }
+                            }
+                        } else {
+                            let _ = self.ui.evaluate_script("ui.toast('Такой стратегии нет в установленном наборе')");
+                            return;
+                        }
+                    }
+                    "autostart" => {
+                        let on = value.as_bool().unwrap_or(false);
+                        let strategy = self.store.settings.zapret_strategy.clone();
+                        if let Err(e) = zapret::set_autostart(&dir, &strategy, on) {
+                            let text = format!("Автозапуск не настроен: {e}");
+                            let _ = self.ui.evaluate_script(&format!("ui.toast({text:?})"));
+                            return;
+                        }
+                        self.store.settings.zapret_autostart = on;
+                    }
+                    _ => return,
+                }
+                self.store.save_settings();
+                self.dirty = true;
+            }
             _ => {}
         }
     }
@@ -3946,6 +4047,13 @@ impl App {
             }
             self.sleep_background_tabs();
             self.refresh_processes(false);
+            // Zapret могли запустить или остановить в обход браузера
+            if zapret::installed(&zapret::dir_in(&data_dir())) {
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let _ = proxy.send_event(UserEvent::ZapretStatus(zapret::running()));
+                });
+            }
         }
     }
 
@@ -4181,13 +4289,21 @@ impl App {
                 "version": env!("CARGO_PKG_VERSION"),
             }),
             "extBrowsers": self.ext_browsers,
+            "zapret": {
+                "installed": zapret::installed(&zapret::dir_in(&data_dir())),
+                "version": zapret::version(&zapret::dir_in(&data_dir())),
+                "running": self.zapret_running,
+                "strategies": zapret::strategies(&zapret::dir_in(&data_dir())),
+                "strategy": settings.zapret_strategy,
+                "autostart": settings.zapret_autostart,
+            },
             "dark": self.dark(),
             "maximized": self.maximized,
             "fullscreen": self.is_fullscreen(),
         });
         let mut state = state;
         if let Value::Object(fields) = &mut state {
-            for key in ["bookmarks", "widgets", "downloads", "engines", "settings", "logins", "pwNever", "extensions", "extBrowsers", "autofill"] {
+            for key in ["bookmarks", "widgets", "downloads", "engines", "settings", "logins", "pwNever", "extensions", "extBrowsers", "autofill", "zapret"] {
                 let Some(value) = fields.get(key) else { continue };
                 let text = value.to_string();
                 if self.sent.get(key) == Some(&text) {
