@@ -1,0 +1,44 @@
+{
+  "id": "cozy-night",
+  "name": "Cozy Night",
+  "version": "1.0.0",
+  "description": "A warm low-light palette with a simple welcome widget.",
+  "theme": {
+    "accent": "#d88b68",
+    "background": "#17151b",
+    "frame": "#211d25",
+    "toolbar": "#2a252f",
+    "surface": "#25212a",
+    "text": "#f5edf2",
+    "muted": "#b6aab4"
+  },
+  "icon": {
+    "palette": ["#d88b68"],
+    "pixels": [
+      "................", ".......00.......", "......0000......", ".....000000.....",
+      "....00000000....", "...0000000000...", "..000000000000..", ".00000000000000.",
+      ".00000000000000.", "..000000000000..", "...0000000000...", "....00000000....",
+      ".....000000.....", "......0000......", ".......00.......", "................"
+    ]
+  },
+  "wallpaper": {
+    "name": "Evening glow",
+    "angle": 135,
+    "colors": ["#49364f", "#202333", "#17151b"]
+  },
+  "splash": {
+    "title": "Cozy Night",
+    "subtitle": "A calm place to start.",
+    "colors": ["#49364f", "#202333", "#17151b"],
+    "duration_ms": 2200
+  },
+  "widgets": [
+    {
+      "id": "welcome",
+      "title": "Welcome",
+      "text": "A calm place to start.",
+      "url": "https://example.org/",
+      "wide": false
+    }
+  ]
+}

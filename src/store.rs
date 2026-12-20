@@ -1,7 +1,7 @@
 //! Закладки, история и настройки: хранение в JSON-файлах.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -65,8 +65,12 @@ pub struct Settings {
     pub battery_saver: bool,
     /// Цвет акцента "#rrggbb"; пусто — фирменный индиго.
     pub accent: String,
+    /// Пользовательский цвет верхней панели; пустая строка — цвета темы.
+    pub panel_color: String,
     /// Подкрашивать рамку окна цветом акцента.
     pub tint_frame: bool,
+    /// Подкрашивать панели цветом сайта под активной вкладкой.
+    pub site_tint: bool,
     /// Прозрачность панелей в процентах (0 — непрозрачные).
     pub glass: u32,
     /// «Остров»: ширина в процентах окна, скругление в процентах, вкладки внутри.
@@ -114,6 +118,8 @@ pub struct Settings {
     pub wallpaper_always: bool,
     /// Сами переводить страницы на русский, если сайт не по-русски.
     pub auto_translate: bool,
+    /// Показывать подсказки при вводе в адресной строке.
+    pub search_suggestions: bool,
     /// Стратегия Zapret (файл general*.bat) и автозапуск при входе в Windows.
     pub zapret_strategy: String,
     pub zapret_autostart: bool,
@@ -127,6 +133,8 @@ pub struct Settings {
     pub sidebar_app: String,
     /// Обои новой вкладки: имя готового варианта или "image" — своё фото.
     pub wallpaper: String,
+    /// Как помещать фотообои в окно: cover (заполнить) или contain (целиком).
+    pub wallpaper_fit: String,
     /// Затемнение своего фото, 0–85 %, чтобы текст на нём читался.
     pub wallpaper_dim: u32,
     /// Растёт при каждой смене фото: интерфейс не возьмёт старую картинку из кэша.
@@ -150,7 +158,9 @@ impl Default for Settings {
             efficiency_mode: true,
             battery_saver: true,
             accent: String::new(),
+            panel_color: String::new(),
             tint_frame: false,
+            site_tint: false,
             glass: 0,
             island_width: 62,
             island_radius: 100,
@@ -176,6 +186,7 @@ impl Default for Settings {
             tile_size: "m".to_string(),
             wallpaper_always: false,
             auto_translate: false,
+            search_suggestions: true,
             zapret_strategy: "general.bat".to_string(),
             zapret_autostart: false,
             proxy_mode: "off".to_string(),
@@ -184,6 +195,7 @@ impl Default for Settings {
             sidebar_open: false,
             sidebar_app: "notes".to_string(),
             wallpaper: "mono".to_string(),
+            wallpaper_fit: "cover".to_string(),
             wallpaper_dim: 35,
             wallpaper_version: 0,
             ubol_version: String::new(),
@@ -247,14 +259,19 @@ pub struct Store {
 impl Store {
     pub fn load(dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&dir);
-        Self {
-            bookmarks: read_json(&dir.join("bookmarks.json")),
+        let original_bookmarks: Vec<Bookmark> = read_json(&dir.join("bookmarks.json"));
+        let bookmarks = deduplicate_bookmarks(original_bookmarks.clone());
+        let changed_bookmarks = bookmarks.len() != original_bookmarks.len();
+        let mut store = Self {
+            bookmarks,
             history: read_json(&dir.join("history.json")),
             pending: Vec::new(),
             settings: read_json(&dir.join("settings.json")),
             site_zoom: read_json(&dir.join("zoom.json")),
             dir: Some(dir),
-        }
+        };
+        if changed_bookmarks { store.save_bookmarks(); }
+        store
     }
 
     #[cfg(test)]
@@ -341,7 +358,9 @@ impl Store {
     /// Перечитывает закладки с диска: их могло изменить окно InPrivate.
     pub fn reload_bookmarks(&mut self) {
         if let Some(dir) = &self.dir {
-            self.bookmarks = read_json(&dir.join("bookmarks.json"));
+            let loaded: Vec<Bookmark> = read_json(&dir.join("bookmarks.json"));
+            self.bookmarks = deduplicate_bookmarks(loaded.clone());
+            if self.bookmarks.len() != loaded.len() { self.save_bookmarks(); }
         }
     }
 
@@ -573,6 +592,17 @@ fn bare(url: &str) -> &str {
     url.strip_prefix("www.").unwrap_or(url)
 }
 
+/// Удаляет повторные закладки по той же канонизации, что используется в поиске и импорте.
+pub fn deduplicate_bookmarks(bookmarks: Vec<Bookmark>) -> Vec<Bookmark> {
+    let mut seen: HashSet<(String, String)> = HashSet::with_capacity(bookmarks.len());
+    bookmarks.into_iter().filter(|bookmark| {
+        // HTTP(S) получает канонический ключ; прочие схемы совпадают только по точной строке.
+        // Для необрабатываемых адресов пустой первый компонент не пересечётся с валидным хостом.
+        let key = canonical_url(&bookmark.url).unwrap_or_else(|| (String::new(), bookmark.url.clone()));
+        seen.insert(key)
+    }).collect()
+}
+
 /// Один и тот же адрес, даже если записан чуть иначе: http и https считаются одним
 /// сайтом, регистр хоста и «www.» не важны, порт по умолчанию отбрасывается, «/» в
 /// конце, якорь и метки слежения (utm_source и т. п.) не влияют. Так
@@ -639,8 +669,38 @@ mod tests {
         assert!(!settings.adblock);
         assert_eq!(settings.search, "google");
         assert_eq!(settings.theme, "system");
+        assert!(settings.panel_color.is_empty());
         assert!(settings.restore_session);
         assert_eq!(settings.sleep_minutes, 15);
+    }
+
+    #[test]
+    fn duplicate_bookmarks_are_removed_without_losing_first_title() {
+        let unique = deduplicate_bookmarks(vec![
+            Bookmark { title: "Первый заголовок".into(), url: "https://example.com/".into() },
+            Bookmark { title: "Дубликат".into(), url: "http://www.example.com/?utm_source=test".into() },
+            Bookmark { title: "Другой сайт".into(), url: "https://other.example/".into() },
+        ]);
+        assert_eq!(unique.len(), 2);
+        assert_eq!(unique[0].title, "Первый заголовок");
+        assert_eq!(unique[1].url, "https://other.example/");
+    }
+
+    #[test]
+    fn loading_bookmarks_persists_the_deduplicated_list() {
+        let dir = std::env::temp_dir().join(format!("rust-browser-bookmarks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let repeated = vec![
+            Bookmark { title: "One".into(), url: "https://example.com/".into() },
+            Bookmark { title: "Duplicate".into(), url: "http://www.example.com/?utm_source=test".into() },
+        ];
+        fs::write(dir.join("bookmarks.json"), serde_json::to_vec(&repeated).unwrap()).unwrap();
+        let store = Store::load(dir.clone());
+        assert_eq!(store.bookmarks.len(), 1);
+        let saved: Vec<Bookmark> = read_json(&dir.join("bookmarks.json"));
+        assert_eq!(saved.len(), 1);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

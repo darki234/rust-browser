@@ -24,7 +24,6 @@ val DEFAULT_BOOKMARKS = listOf(
 val ENGINES = listOf(
     Triple("google", "Google", "https://www.google.com/search?q="),
     Triple("yandex", "Яндекс", "https://yandex.ru/search/?text="),
-    Triple("bing", "Bing", "https://www.bing.com/search?q="),
     Triple("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
 )
 
@@ -55,7 +54,7 @@ class Store(private val dir: File) {
     init {
         read("settings.json")?.let { s ->
             theme = s.optString("theme", theme)
-            engine = s.optString("engine", engine)
+            engine = s.optString("engine", engine).let { if (it == "bing") ENGINES.first().first else it }
             adblock = s.optBoolean("adblock", adblock)
             darkSites = s.optBoolean("darkSites", darkSites)
             accent = s.optInt("accent", accent)

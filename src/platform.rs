@@ -141,6 +141,7 @@ impl Hotkey {
         let letter = |c: char| key == c as u32;
         Some(match (ctrl, shift, alt) {
             (false, false, false) if key == ESC => Self::Escape,
+            (false, false, false) if key == DELETE => Self::CloseTab,
             (false, true, false) if key == ESC => Self::TaskManager,
             (true, true, false) if letter('E') => Self::Panel,
             (false, false, false) if key == F5 => Self::Reload,
@@ -216,6 +217,8 @@ pub struct KeyState {
     pub find_open: AtomicBool,
     /// Пользователь записывает новое сочетание — клавиши не перехватываем.
     pub recording: AtomicBool,
+    /// Интерфейс открыт и в фокусе — Delete можно закрывать вкладку.
+    pub delete_tab: AtomicBool,
     /// Свои сочетания: (клавиша, модификаторы, действие).
     pub custom: std::sync::RwLock<Vec<(u32, u8, Hotkey)>>,
 }
@@ -311,6 +314,14 @@ pub fn hook_hotkeys(webview: &WebView, keys: Arc<KeyState>, proxy: Proxy) {
             if hotkey == Hotkey::Escape
                 && !keys.fullscreen.load(Ordering::Relaxed)
                 && !keys.find_open.load(Ordering::Relaxed)
+            {
+                return Ok(());
+            }
+            // Delete закрывает вкладку, только если спрашивает наша страница (страница
+            // интерфейса выставила флаг), — в чужих полях ввода Delete удаляет символ.
+            if hotkey == Hotkey::CloseTab
+                && key == 0x2E
+                && !keys.delete_tab.load(Ordering::Relaxed)
             {
                 return Ok(());
             }
@@ -1493,6 +1504,7 @@ mod tests {
         assert_eq!(Hotkey::from_keys(key('N'), true, true, false), Some(Hotkey::InPrivate));
         assert_eq!(Hotkey::from_keys(key('N'), true, false, false), Some(Hotkey::NewWindow));
         assert_eq!(Hotkey::from_keys(key('W'), true, false, false), Some(Hotkey::CloseTab));
+        assert_eq!(Hotkey::from_keys(0x2E, false, false, false), Some(Hotkey::CloseTab));
         assert_eq!(Hotkey::from_keys(key('D'), true, false, false), Some(Hotkey::Bookmark));
         assert_eq!(Hotkey::from_keys(key('D'), false, false, true), Some(Hotkey::FocusUrl));
         assert_eq!(Hotkey::from_keys(key('F'), true, false, false), Some(Hotkey::Find));
