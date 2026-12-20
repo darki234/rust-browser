@@ -264,6 +264,8 @@ await check('параметры открываются', async () => {
 });
 
 await check('поиск по странице находит текст', async () => {
+  await ui.evaluate(`if (activeTab()?.start) send('navigate', { text: ${JSON.stringify(FIXTURE)} })`);
+  await waitFor(() => ui.evaluate(`activeTab()?.url === ${JSON.stringify(FIXTURE)} && !activeTab().loading`));
   await ui.evaluate("openFind(); el.findq.value = 'браузер'; el.findq.dispatchEvent(new Event('input'))");
   await waitFor(() => ui.evaluate("/\\d/.test(el.findcount.textContent) && !el.findcount.classList.contains('none')"));
   await ui.evaluate('closeFind()');
