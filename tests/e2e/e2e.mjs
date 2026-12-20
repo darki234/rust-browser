@@ -200,7 +200,7 @@ await check('выделенный текст — кнопки «Перевест
     const buttons = await page.evaluate("[...window.__e2eShadow.querySelectorAll('.b button')].map((b) => b.className)");
     if (!buttons.includes('tr') || !buttons.includes('co') || !buttons.includes('se')) throw new Error('нет кнопок: ' + buttons.join(','));
     // «Искать в интернете» открывает новую вкладку с поисковиком из настроек
-    await page.evaluate("document.querySelector('rb-translate').shadowRoot.querySelector('.se').click()");
+    await page.evaluate("window.__e2eShadow.querySelector('.se').click()");
     await waitFor(() => ui.evaluate('S.tabs.length >= 2 && S.tabs.some((t) => /[?&](q|text)=/.test(t.url))'));
     await ui.evaluate("send('close_tab', { id: S.active })");
     await page.evaluate("getSelection().removeAllRanges(); document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
