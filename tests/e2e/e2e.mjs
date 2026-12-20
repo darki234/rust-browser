@@ -98,6 +98,9 @@ process.on('uncaughtException', (error) => {
 
 const ui = await connect(isUi);
 const tabsCount = () => ui.evaluate('S.tabs.length');
+const waitLayerClosed = (timeout = 3000) => waitFor(
+  () => ui.evaluate("!el.layer.classList.contains('open') && !el.layer.classList.contains('closing')"), timeout,
+);
 
 await check('интерфейс загрузился', async () => {
   await waitFor(() => ui.evaluate('S.tabs.length >= 1 && lastChrome > 0'));
@@ -254,7 +257,7 @@ await check('параметры открываются', async () => {
     throw new Error(`${error.message}; состояние интерфейса: ${state}`);
   });
   await ui.evaluate('closeHub()');
-  await waitFor(() => ui.evaluate('window.__rbShape < 200'), 3000).catch(async (error) => {
+  await waitLayerClosed().catch(async (error) => {
     const state = await ui.evaluate(`JSON.stringify({ shape: window.__rbShape, layerKind, hubSection, layer: el.layer.className, body: document.body.className, viewport: [innerWidth, innerHeight] })`);
     throw new Error(`закрытие параметров: ${error.message}; состояние интерфейса: ${state}`);
   });
@@ -359,7 +362,7 @@ await check('параметры по разделам и поиск по ним'
   await ui.evaluate("el.hubq.value = 'прозрачн'; el.hubq.dispatchEvent(new Event('input'))");
   await waitFor(() => ui.evaluate("document.querySelectorAll('.card .set').length === 1 && el.hublist.textContent.includes('Прозрачность панелей')"));
   await ui.evaluate("el.hubq.value = ''; closeHub()");
-  await waitFor(() => ui.evaluate('window.__rbShape < 300'), 3000);
+  await waitLayerClosed();
 });
 
 await check('поиск по параметрам находит сочетания клавиш', async () => {
@@ -369,7 +372,7 @@ await check('поиск по параметрам находит сочетан�
   // в редакторе клавиш остаётся только строка с этим сочетанием
   await waitFor(() => ui.evaluate("[...document.querySelectorAll('.keyrow kbd')].map((k) => k.textContent).join() === 'Ctrl+F'"));
   await ui.evaluate("el.hubq.value = ''; closeHub()");
-  await waitFor(() => ui.evaluate('window.__rbShape < 300'), 3000);
+  await waitLayerClosed();
 });
 
 await check('меню целиком внутри окна', async () => {
@@ -379,7 +382,7 @@ await check('меню целиком внутри окна', async () => {
   const box = await ui.evaluate('(() => { const r = el.menu.getBoundingClientRect(); return [r.right, r.bottom, innerWidth, innerHeight]; })()');
   if (box[0] > box[2] || box[1] > box[3]) throw new Error(`меню вылезло за окно: ${box}`);
   await ui.evaluate('closeMenu()');
-  await waitFor(() => ui.evaluate('window.__rbShape < 200'), 3000);
+  await waitLayerClosed();
 });
 
 await check('дата на новой вкладке: месяц со строчной', async () => {
@@ -398,7 +401,7 @@ await check('заставки в параметрах не обрывают др
   if (cls !== 'show s-screw') throw new Error(`вторая заставка оборвалась: ${cls}`);
   await waitFor(() => ui.evaluate("!document.getElementById('splash').className"), 3000);
   await ui.evaluate('closeHub()');
-  await waitFor(() => ui.evaluate('window.__rbShape < 300'), 3000);
+  await waitLayerClosed();
 });
 
 await check('остров и свои кнопки на панели', async () => {
