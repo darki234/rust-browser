@@ -1116,7 +1116,9 @@ function openAllTabs() {
 
 let dlAnimTimer = 0, dlDoneSeen = null;
 let dlRunningSeen = new Set();
+let dlStartAnimatedAt = -Infinity;
 function animateDownloadStart() {
+  dlStartAnimatedAt = performance.now();
   replay(el.downloads, 'bounce');
   clearTimeout(dlAnimTimer);
   dlAnimTimer = setTimeout(() => el.downloads.classList.remove('bounce'), 1300);
@@ -1126,7 +1128,8 @@ function renderDownloadRing() {
   // Обнаруживаем старт по состоянию, а не только по прямому IPC-вызову: UI мог ещё загружаться.
   const running = S.downloads.filter((d) => d.state === 'progress' || d.state === 'paused');
   const runningIds = new Set(running.map((d) => d.id));
-  if ([...runningIds].some((id) => !dlRunningSeen.has(id))) animateDownloadStart();
+  // Резервный путь на случай, если UI ещё не успел принять прямое событие Rust.
+  if ([...runningIds].some((id) => !dlRunningSeen.has(id)) && performance.now() - dlStartAnimatedAt > 500) animateDownloadStart();
   dlRunningSeen = runningIds;
 
   // загрузка закончилась — короткая зелёная вспышка, чтобы было видно и маленький файл
@@ -3488,6 +3491,7 @@ window.addEventListener('contextmenu', (event) => {
 
 window.ui = {
   setState,
+  downloadStarted: animateDownloadStart,
   pluginPreview: showPluginPreview,
   pluginPreviewClosed: () => { pluginPreviewNode?.remove(); pluginPreviewNode = null; },
   widgetData,

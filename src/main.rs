@@ -2685,6 +2685,9 @@ impl App {
                     total: 0,
                     state: "progress".into(),
                 });
+                // Не ждём следующего полного снимка состояния интерфейса: короткая загрузка
+                // может успеть завершиться до синхронизации и тогда потеряется анимация старта.
+                let _ = self.ui.evaluate_script("window.ui?.downloadStarted?.()");
             }
             DownloadEvent::Progress { id, received, total } => {
                 if let Some(download) = self.downloads.iter_mut().find(|d| d.id == id) {

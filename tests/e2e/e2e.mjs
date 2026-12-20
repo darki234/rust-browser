@@ -106,13 +106,15 @@ await check('интерфейс загрузился', async () => {
   await waitFor(() => ui.evaluate('S.tabs.length >= 1 && lastChrome > 0'));
 });
 
-await check('начало загрузки анимирует кнопку и дугу прогресса', async () => {
+await check('начало скачивания заметно подсвечивает кнопку и прогресс', async () => {
   const previous = await ui.evaluate('JSON.stringify(S.downloads)');
   try {
     await ui.evaluate("setState({ downloads: [{ id: 987654321, name: 'e2e.bin', url: 'https://example.test/e2e.bin', path: '', state: 'progress', received: 25, total: 100 }] })");
+    await ui.evaluate('ui.downloadStarted()');
     await waitFor(() => ui.evaluate("document.querySelector('#downloads').classList.contains('active') && document.querySelector('#downloads').classList.contains('bounce')"));
-    const animation = await ui.evaluate("getComputedStyle(document.querySelector('#downloads > svg:first-child')).animationName");
-    if (animation !== 'drop') throw new Error(`иконка не проигрывает drop-анимацию: ${animation}`);
+    const animations = await ui.evaluate("[...document.querySelectorAll('#downloads > svg')].map((svg) => getComputedStyle(svg).animationName)");
+    if (!animations.includes('drop') || !animations.includes('dl-button')) throw new Error(`анимации кнопки: ${animations}`);
+    if (await ui.evaluate("getComputedStyle(document.querySelector('#downloads .ring')).opacity") !== '1') throw new Error('кольцо прогресса не видно');
   } finally { await ui.evaluate(`setState({ downloads: ${previous} })`); }
 });
 

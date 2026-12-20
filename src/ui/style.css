@@ -492,7 +492,11 @@ body.inprivate #winctl { color: #f2efff; }
 #downloads.active.unknown .ring { animation: spin 1.1s linear infinite; --offset: 70; }
 /* загрузка началась: стрелка падает дважды, кнопка вспыхивает цветом и расходится волна */
 #downloads.bounce > svg:first-child { animation: drop 1.1s var(--ease); }
-#downloads.bounce { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+#downloads.bounce {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  animation: dl-button 1.1s var(--ease);
+}
 #downloads::after {
   content: '';
   position: absolute;
@@ -518,6 +522,12 @@ body.inprivate #winctl { color: #f2efff; }
 @keyframes dl-wave {
   0% { transform: scale(.55); opacity: .9; }
   100% { transform: scale(1.55); opacity: 0; }
+}
+@keyframes dl-button {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
+  24% { transform: scale(1.15); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 24%, transparent); }
+  44% { transform: scale(.97); }
+  68% { transform: scale(1.08); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent); }
 }
 @keyframes dl-pop { 40% { transform: scale(1.3); } }
 
