@@ -53,7 +53,7 @@ public static class E2EWin {
 $code = 1
 $browser = $null
 try {
-    $browser = Start-Process $exe -PassThru -WindowStyle Minimized
+    $browser = Start-Process $exe -PassThru
     # окно — за пределы экрана и без активации: проверки не мешают работать
     $hwnd = [IntPtr]::Zero
     for ($i = 0; $i -lt 50 -and $hwnd -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 100; $hwnd = [E2EWin]::Find([uint32]$browser.Id) }
