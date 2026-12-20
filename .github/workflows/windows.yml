@@ -40,7 +40,18 @@ jobs:
         shell: pwsh
         run: |
           pwsh -ExecutionPolicy Bypass -File tests/e2e/run-e2e.ps1
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $e2eExit = $LASTEXITCODE
+          if ($e2eExit -ne 0) {
+            $reportPath = "target/e2e-artifacts/e2e-results.json"
+            if (Test-Path $reportPath) {
+              $report = Get-Content $reportPath -Raw | ConvertFrom-Json
+              if ($report.fatal) { Write-Host "::error title=E2E fatal::$($report.fatal -replace '[\r\n]+', ' ')" }
+              foreach ($check in $report.checks | Where-Object { -not $_.ok }) {
+                Write-Host "::error title=E2E check::$($check.name): $($check.error)"
+              }
+            }
+            exit $e2eExit
+          }
       - name: Upload E2E diagnostics
         if: always()
         uses: actions/upload-artifact@v4
