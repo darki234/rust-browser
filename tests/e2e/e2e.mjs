@@ -112,8 +112,8 @@ await check('начало скачивания заметно подсвечив
     await ui.evaluate("setState({ downloads: [{ id: 987654321, name: 'e2e.bin', url: 'https://example.test/e2e.bin', path: '', state: 'progress', received: 25, total: 100 }] })");
     await ui.evaluate('ui.downloadStarted()');
     await waitFor(() => ui.evaluate("document.querySelector('#downloads').classList.contains('active') && document.querySelector('#downloads').classList.contains('bounce')"));
-    const animations = await ui.evaluate("[...document.querySelectorAll('#downloads > svg')].map((svg) => getComputedStyle(svg).animationName)");
-    if (!animations.includes('drop') || !animations.includes('dl-button')) throw new Error(`анимации кнопки: ${animations}`);
+    const animations = await ui.evaluate("({ button: getComputedStyle(document.querySelector('#downloads')).animationName, icon: getComputedStyle(document.querySelector('#downloads > svg:first-child')).animationName })");
+    if (animations.icon !== 'drop' || animations.button !== 'dl-button') throw new Error(`анимации кнопки: ${JSON.stringify(animations)}`);
     if (await ui.evaluate("getComputedStyle(document.querySelector('#downloads .ring')).opacity") !== '1') throw new Error('кольцо прогресса не видно');
   } finally { await ui.evaluate(`setState({ downloads: ${previous} })`); }
 });
