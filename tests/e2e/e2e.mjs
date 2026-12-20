@@ -190,7 +190,9 @@ await check('ссылка открывается одним щелчком', asy
 await check('выделенный текст — кнопки «Перевести», «Копировать», «Искать в интернете»', async () => {
   const page = await connect((t) => t.url === FIXTURE);
   try {
-    await page.evaluate("(() => { const p = document.querySelector('main p') || document.querySelector('p'); const r = document.createRange(); r.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(r); document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); })()");
+    const selected = await page.evaluate("(() => { const p = document.querySelector('main p') || document.querySelector('p'); const node = p.firstChild; const r = document.createRange(); r.setStart(node, 0); r.setEnd(node, Math.min(32, node.length)); const selection = getSelection(); selection.removeAllRanges(); selection.addRange(r); return selection.toString(); })()");
+    if (!selected) throw new Error('не удалось выделить текст в странице');
+    await page.evaluate("window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))");
     await waitFor(() => page.evaluate("!!document.querySelector('rb-translate')")).catch(async (error) => {
       const state = await page.evaluate("({url:location.href,selected:getSelection()?.toString().length,bridge:typeof window.__rbTranslateText,ready:document.readyState})");
       throw new Error(`${error.message}; состояние страницы: ${JSON.stringify(state)}`);
