@@ -212,6 +212,7 @@ let S = {
   tabs: [], active: 0, bookmarked: false, bookmarks: [],
   downloads: [], adblock: true, blockedTotal: 0,
   engines: [], search: '', settings: {}, dark: false, maximized: false, fullscreen: false,
+  plugins: BOOT.plugins || [],
 };
 const activeTab = () => S.tabs.find((tab) => tab.id === S.active);
 const engineName = () => S.engines.find((engine) => engine.id === S.search)?.name || 'интернете';
@@ -233,6 +234,19 @@ const el = {
 document.body.classList.toggle('inprivate', BOOT.inprivate);
 $('#hubfoot').textContent = `Alloy ${BOOT.version}` + (BOOT.engine ? ` · WebView2 ${BOOT.engine}` : '');
 
+// Delete закрывает вкладку только из интерфейса, но никогда не стирает текст в поле.
+const updateDeleteHotkey = () => {
+  const active = document.activeElement;
+  const editing = !!active?.closest?.('input, textarea, select, [contenteditable="true"]');
+  send('delete_tab_mode', { enabled: document.hasFocus() && !editing });
+};
+document.addEventListener('focusin', updateDeleteHotkey);
+document.addEventListener('focusout', () => setTimeout(updateDeleteHotkey, 0));
+// Клик по не-фокусируемой части панели (например, заголовку вкладки) тоже возвращает режим.
+document.addEventListener('pointerdown', () => setTimeout(updateDeleteHotkey, 0), true);
+window.addEventListener('focus', updateDeleteHotkey);
+window.addEventListener('blur', () => send('delete_tab_mode', { enabled: false }));
+
 // ---------- оформление: цвет, анимации, виды панели и новой вкладки ----------
 
 function hexToHsl(hex) {
@@ -253,8 +267,14 @@ function hexToHsl(hex) {
 const hsl = (h, s, l) => `hsl(${((h % 360) + 360) % 360} ${Math.round(s * 100)}% ${Math.round(l * 100)}%)`;
 
 let appearanceKey = null;
+let pluginThemePropsApplied = [];
+const PLUGIN_THEME_PROPS = {
+  accent: '--accent', background: '--bg', frame: '--frame', toolbar: '--toolbar',
+  surface: '--surface', text: '--text', muted: '--muted',
+};
 function applyAppearance(s) {
-  const key = [s.accent, s.tintFrame, s.motion, s.barStyle, !!S.siteOnly, s.newtabLayout, S.dark, s.theme, s.glass, s.islandWidth, s.islandRadius, s.islandTabs, s.tileSize].join('|');
+  const pluginTheme = (S.plugins || []).find((plugin) => plugin.enabled && plugin.theme)?.theme || null;
+  const key = [s.accent, s.tintFrame, s.motion, s.barStyle, !!S.siteOnly, s.newtabLayout, S.dark, s.theme, s.glass, s.islandWidth, s.islandRadius, s.islandTabs, s.tileSize, JSON.stringify(pluginTheme)].join('|');
   if (key === appearanceKey) return;
   appearanceKey = key;
   const root = document.documentElement.style;
@@ -274,6 +294,15 @@ function applyAppearance(s) {
     root.setProperty('--frame-glow', hsl(h, satx, light).replace(')', ' / 0.14)'));
   } else {
     for (const name of ['--accent', '--accent-2', '--accent-3', '--on-accent', '--frame-glow']) root.removeProperty(name);
+  }
+  for (const name of pluginThemePropsApplied) root.removeProperty(name);
+  pluginThemePropsApplied = [];
+  if (pluginTheme) {
+    for (const [key, property] of Object.entries(PLUGIN_THEME_PROPS)) {
+      if (!pluginTheme[key]) continue;
+      root.setProperty(property, pluginTheme[key]);
+      pluginThemePropsApplied.push(property);
+    }
   }
   const body = document.body.classList;
   body.toggle('tint', !!s.tintFrame);
@@ -861,9 +890,20 @@ let lastBookmarked = false;
 let lastBlocked = 0;
 let lastZoom = 1;
 
+function applySiteTint(tab) {
+  const rgb = S.settings.siteTint && tab?.siteColor;
+  document.body.classList.toggle('site-tint', !!rgb);
+  if (rgb && Array.isArray(rgb) && rgb.length === 3 && rgb.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) {
+    document.documentElement.style.setProperty('--site-color', `rgb(${rgb.join(' ')})`);
+  } else {
+    document.documentElement.style.removeProperty('--site-color');
+  }
+}
+
 function renderToolbar() {
   const tab = activeTab();
   if (!tab) return;
+  applySiteTint(tab);
   const switched = tab.id !== lastTabId;
   lastTabId = tab.id;
   if (document.body.classList.contains('start') !== tab.start) {
@@ -1220,7 +1260,7 @@ function setNetSuggestions(seq, list) {
 
 function setSuggestions(seq, list, keepNet = false) {
   const text = el.url.value.trim();
-  if (seq !== suggestSeq || document.activeElement !== el.url || !text) return;
+  if (seq !== suggestSeq || document.activeElement !== el.url || !text || S.settings.searchSuggestions === false) return;
   if (!keepNet && lastNetSuggest.seq !== seq) lastNetSuggest = { seq, list: [] };
   lastSuggest = { seq, list };
   // сеть отвечает чуть позже: строки поисковика — после своих закладок и журнала
@@ -1294,7 +1334,7 @@ el.url.addEventListener('blur', () => {
 });
 el.url.addEventListener('input', () => {
   const text = el.url.value.trim();
-  if (!text) return closeSheet();
+  if (!text || S.settings.searchSuggestions === false) return closeSheet();
   send('suggest', { text, seq: ++suggestSeq });
 });
 el.url.addEventListener('keydown', (event) => {
@@ -1350,6 +1390,12 @@ function renderEngines() {
     }, h('span', { class: 'name' }, engine.name), engine.id === S.search && icon('check', 16))));
 }
 
+$('#imgsearch').addEventListener('click', (event) => {
+  event.stopPropagation();
+  const url = S.search === 'yandex' ? 'https://yandex.ru/images/' : 'https://lens.google.com/';
+  send('open', { url, newTab: true });
+});
+
 engineBtn.addEventListener('click', (event) => {
   event.stopPropagation();
   const open = engineMenu.classList.toggle('open');
@@ -1370,7 +1416,7 @@ const WALLS = [
   ['waves', 'Волны', true], ['stars', 'Звёзды', true], ['particles', 'Частицы', true],
 ];
 // фон, на котором белый текст читается лучше тёмного
-const CONTRAST_WALLS = ['image', 'stars', 'particles'];
+const CONTRAST_WALLS = ['image', 'video', 'plugin', 'stars', 'particles'];
 
 // ----- живые обои на canvas: звёзды и частицы -----
 // Рисуем не чаще 30 раз в секунду и только пока новая вкладка на экране
@@ -1389,6 +1435,8 @@ function liveRunning() {
 function updateLive() {
   const on = liveRunning();
   document.body.classList.toggle('wall-always', !!S.settings.wallpaperAlways);
+  const video = $('#wallvideo');
+  if (live.kind === 'video' && video?.src) { if (on) video.play().catch(() => {}); else video.pause(); }
   if ((live.kind === 'stars' || live.kind === 'particles') && on && !live.raf) {
     live.raf = requestAnimationFrame(drawLive);
   }
@@ -1477,8 +1525,16 @@ let wallKey = null;
 function renderWallpaper() {
   const s = S.settings;
   let kind = s.wallpaper || 'mono';
-  if (kind === 'image' ? !s.hasImage : !WALLS.some(([id]) => id === kind)) kind = 'mono';
-  const key = kind + '|' + s.wallpaperUrl + '|' + s.wallpaperDim;
+  const pluginId = kind.startsWith('plugin:') ? kind.slice(7) : '';
+  const plugin = pluginId && (S.plugins || []).find((p) => p.id === pluginId && p.enabled && p.wallpaper);
+  const pluginWall = plugin?.wallpaper;
+  const imageId = kind === 'image' ? 'default' : kind.startsWith('image:') ? kind.slice(6) : '';
+  const hasSelectedImage = !!imageId && (s.wallpapers || []).some((w) => w.id === imageId);
+  if (pluginId && !pluginWall) kind = 'mono';
+  if (imageId) kind = hasSelectedImage ? 'image' : 'mono';
+  if ((kind === 'video' && !s.hasVideo) || (kind !== 'video' && kind !== 'image' && !pluginWall && !WALLS.some(([id]) => id === kind))) kind = 'mono';
+  if (pluginWall && kind !== 'mono') kind = 'plugin';
+  const key = kind + '|' + pluginId + '|' + JSON.stringify(pluginWall || null) + '|' + imageId + '|' + s.wallpaperUrl + '|' + s.videoUrl + '|' + s.wallpaperDim + '|' + s.wallpaperFit;
   if (key === wallKey) return updateLive();
   wallKey = key;
   document.body.dataset.wall = kind;
@@ -1487,8 +1543,20 @@ function renderWallpaper() {
   live.items = [];
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const wall = $('#wall');
+  const video = $('#wallvideo');
   wall.style.setProperty('--dim', (s.wallpaperDim ?? 35) / 100);
-  if (kind === 'image') {
+  wall.style.backgroundSize = s.wallpaperFit === 'contain' ? 'contain' : 'cover';
+  video.style.objectFit = s.wallpaperFit === 'contain' ? 'contain' : 'cover';
+  if (kind !== 'video' && video.src) { video.pause(); video.removeAttribute('src'); video.load(); }
+  if (kind === 'video') {
+    wall.style.backgroundImage = '';
+    wall.classList.remove('show');
+    video.oncanplay = () => wall.classList.add('show');
+    video.src = s.videoUrl;
+  } else if (kind === 'plugin' && pluginWall) {
+    wall.style.backgroundImage = `linear-gradient(${pluginWall.angle}deg, ${pluginWall.colors.join(', ')})`;
+    wall.classList.add('show');
+  } else if (kind === 'image') {
     // показываем фото, только когда оно загрузилось, — без мигания пустого фона
     const img = new Image();
     img.onload = () => {
@@ -1503,7 +1571,41 @@ function renderWallpaper() {
   updateLive();
 }
 
-$('#wallbtn').addEventListener('click', () => openHub('settings'));
+function wallpaperAdjustment(info) {
+  document.querySelector('.wall-adjust')?.remove();
+  let fit = S.settings.wallpaperFit || 'cover';
+  const preview = h('img', { src: info.url, alt: 'Предпросмотр фотообоев' });
+  const card = h('section', { class: 'wall-adjust-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Настройка фотообоев' },
+    h('h2', {}, 'Подгоните фотообои'),
+    h('p', {}, 'Оригинал сохраняется без сжатия. Выберите, как поместить фотографию в окно.'),
+    h('div', { class: 'wall-adjust-preview' }, preview),
+    h('div', { class: 'wall-adjust-fit' },
+      ...[['cover', 'Заполнить окно'], ['contain', 'Показать целиком']].map(([value, label]) =>
+        h('button', { class: 'text-btn outline' + (fit === value ? ' active' : ''), onclick: () => {
+          fit = value;
+          preview.style.objectFit = fit;
+          card.querySelectorAll('.wall-adjust-fit button').forEach((button, index) => button.classList.toggle('active', (index === 0 ? 'cover' : 'contain') === fit));
+          send('set', { key: 'wallpaper_fit', value: fit });
+        } }, label))),
+    h('div', { class: 'wall-adjust-actions' },
+      h('button', { class: 'text-btn outline', onclick: () => {
+        send('set', { key: 'wallpaper', value: info.previous || 'mono' });
+        send('set', { key: 'wallpaper_fit', value: info.fit || 'cover' });
+        send('remove_wallpaper_image', { id: info.id });
+        overlay.remove();
+      } }, 'Отмена'),
+      h('button', { class: 'text-btn primary', onclick: () => overlay.remove() }, 'Готово')));
+  const overlay = h('div', { class: 'wall-adjust' }, card);
+  preview.style.objectFit = fit;
+  document.body.append(overlay);
+}
+
+$('#wallbtn').addEventListener('click', () => {
+  settingsCat = 'look';
+  settingsFocus = 'wallpapers';
+  if (hubSection === 'settings' && layerKind === 'hub') openSettingsCat('look');
+  else openHub('settings');
+});
 
 // ---------- плитки стартовой: правка, удаление, порядок, размер ----------
 
@@ -1592,11 +1694,13 @@ const WIDGET_KINDS = {
   calendar: { name: 'Календарь', icon: 'calendar' },
   rates: { name: 'Курсы валют', icon: 'chart' },
   timer: { name: 'Таймер', icon: 'clock' },
+  plugin: { name: 'Плагин', icon: 'puzzle' },
 };
 let widgets = null; // своя копия списка; null — ещё не пришёл от Rust
 let widgetAdd = null; // кнопка «+» в конце сетки
 let widgetsKey = ''; // что мы последний раз отправили
 let widgetsRust = ''; // что последний раз прислал Rust
+let widgetsPluginKey = '';
 let widgetsLocalAt = 0; // когда мы последний раз меняли список сами
 let widgetsSaveTimer = 0;
 const widgetCache = new Map(); // ответы сети: погода и курсы, с временем получения
@@ -1620,6 +1724,11 @@ function patchWidget(id, patch, rerender = false) {
 
 function renderWidgets() {
   const box = $('#widgets');
+  const pluginKey = JSON.stringify(S.plugins || []);
+  if (pluginKey !== widgetsPluginKey) {
+    for (const w of widgets || []) if (w.kind === 'plugin') widgetNodes.delete(w.id);
+    widgetsPluginKey = pluginKey;
+  }
   const incoming = JSON.stringify(S.widgets || []);
   // Rust прислал новый список, и это не эхо нашей же правки (другое окно) — берём его.
   // Пока наша правка не дошла, в состоянии лежит старый список: его не трогаем.
@@ -1643,8 +1752,11 @@ function renderWidgets() {
 }
 
 function openWidgetPicker(anchor) {
-  const picker = h('div', { class: 'wpicker' }, ...Object.entries(WIDGET_KINDS).map(([kind, info]) =>
-    h('button', { onclick: () => { picker.remove(); addWidget(kind); } }, icon(info.icon, 16), info.name)));
+  const builtins = Object.entries(WIDGET_KINDS).filter(([kind]) => kind !== 'plugin').map(([kind, info]) =>
+    h('button', { onclick: () => { picker.remove(); addWidget(kind); } }, icon(info.icon, 16), info.name));
+  const contributed = (S.plugins || []).filter((plugin) => plugin.enabled).flatMap((plugin) => (plugin.widgets || []).map((spec) =>
+    h('button', { onclick: () => { picker.remove(); addPluginWidget(plugin.id, spec.id); } }, icon('puzzle', 16), `${plugin.name}: ${spec.title}`)));
+  const picker = h('div', { class: 'wpicker' }, ...builtins, ...contributed);
   document.querySelectorAll('.wpicker').forEach((n) => n.remove());
   anchor.after(picker);
   const close = (event) => {
@@ -1664,6 +1776,16 @@ function addWidget(kind) {
   saveWidgets(true);
   renderWidgets();
   if (kind === 'weather') widgetNodes.get(w.id)?.querySelector('input')?.focus();
+}
+
+function addPluginWidget(pluginId, widgetId) {
+  if (!widgets || widgets.length >= 24) return toast('На новой вкладке можно разместить не больше 24 виджетов');
+  const plugin = (S.plugins || []).find((p) => p.id === pluginId && p.enabled);
+  const spec = plugin?.widgets?.find((w) => w.id === widgetId);
+  if (!spec) return;
+  widgets.push({ id: Math.random().toString(36).slice(2, 10), kind: 'plugin', pluginId, widgetId, wide: !!spec.wide });
+  saveWidgets(true);
+  renderWidgets();
 }
 
 function removeWidget(id) {
@@ -1711,6 +1833,25 @@ function widgetFrame(w, title, body, extra = []) {
 }
 
 function renderWidget(w) {
+  if (w.kind === 'plugin') {
+    const plugin = (S.plugins || []).find((p) => p.id === w.pluginId && p.enabled);
+    const spec = plugin?.widgets?.find((item) => item.id === w.widgetId);
+    if (!spec) return h('div', { class: 'plugin-widget-disabled', hidden: true });
+    const content = h('div', { class: 'plugin-widget' },
+      spec.text && h('p', {}, spec.text),
+      spec.url && h('button', { class: 'text-btn outline', onclick: () => send('open', { url: spec.url, newTab: true }) }, 'Открыть ссылку'));
+    const node = widgetFrame(w, spec.title, content);
+    const old = widgetNodes.get(w.id);
+    widgetNodes.set(w.id, node);
+    if (old?.isConnected) {
+      node.style.animation = 'none';
+      node.style.left = old.style.left;
+      node.style.top = old.style.top;
+      old.replaceWith(node);
+      requestAnimationFrame(placeWidgets);
+    }
+    return node;
+  }
   const build = WIDGET_RENDER[w.kind];
   if (!build) return h('div');
   const node = build(w);
@@ -2496,6 +2637,11 @@ function reportHubShape() {
   send('hub_shape', { parts });
 }
 el.hub.addEventListener('animationend', () => { reportHubShape(); applyInk(); });
+// Заголовок параметров — ручка перемещения окна; кнопки и поиск остаются обычными.
+$('#hubhead').addEventListener('mousedown', (event) => {
+  if (event.button !== 0 || event.target.closest('button, input, textarea, a')) return;
+  send('drag');
+});
 addEventListener('resize', () => requestAnimationFrame(reportHubShape));
 new MutationObserver(reportHubShape).observe($('#toast'), { attributes: true, attributeFilter: ['class'] });
 new MutationObserver(reportHubShape).observe(el.menu, { attributes: true, attributeFilter: ['class'] });
@@ -2715,30 +2861,59 @@ function wallpaperSetting() {
       liveWall && h('em', {}, 'живые'), h('span', {}, name)));
   const always = setting('Живые обои двигаются всё время', 'Иначе замирают через 6 секунд без движения мыши — так меньше расход',
     toggle(() => S.settings.wallpaperAlways, (value) => set('wallpaper_always', value)));
-  const photo = h('button', { class: 'walltile w-photo', title: 'Своё фото', onclick: () => send('pick_wallpaper') },
-    h('i'), h('span', {}, 'Своё фото'));
+  const photo = h('button', { class: 'walltile w-photo', title: 'Добавить фотообои', onclick: () => send('pick_wallpaper') },
+    h('i'), h('span', {}, 'Добавить фото'));
+  const photos = h('div', { class: 'wall-photos' });
+  const pluginWalls = h('div', { class: 'wall-photos plugin-wallpapers' });
+  const video = h('button', { class: 'walltile w-video', title: 'Своё видео (MP4, WebM)', onclick: () => send('pick_wallpaper_video') },
+    h('em', {}, 'видео'), h('span', {}, 'Своё видео'));
+  const videoRow = setting('Видеообои', 'Без звука; воспроизводятся только на видимой новой вкладке',
+    h('button', { class: 'text-btn outline', onclick: () => send('pick_wallpaper_video') }, 'Заменить'),
+    h('button', { class: 'text-btn outline', onclick: () => send('remove_wallpaper_video') }, 'Убрать видео'));
   const dim = h('input', { type: 'range', min: 0, max: 85, step: 5, class: 'range' });
   dim.addEventListener('input', () => set('wallpaper_dim', Number(dim.value)));
-  const dimRow = setting('Затемнение фото', 'Чтобы часы и поиск хорошо читались',
-    dim, h('button', { class: 'text-btn outline photo-remove', onclick: () => send('remove_wallpaper') }, 'Убрать фото'));
+  const dimRow = setting('Затемнение фото и видео', 'Чтобы часы и поиск хорошо читались', dim);
+  const fitRow = setting('Вписать фото', '«Заполнить» обрежет края без растяжения; «Целиком» сохранит весь кадр без потери качества',
+    segmented([['cover', 'Заполнить'], ['contain', 'Целиком']], () => S.settings.wallpaperFit || 'cover', (value) => set('wallpaper_fit', value)));
   settingsUpdaters.push(() => {
     const s = S.settings;
-    // то же правило, что и в renderWallpaper: незнакомое значение из старых настроек — это «Без узора»
     let current = s.wallpaper || 'mono';
-    if (current === 'image' ? !s.hasImage : !WALLS.some(([id]) => id === current)) current = 'mono';
+    if (current === 'image') current = 'image:default';
+    const images = s.wallpapers || [];
+    if (current.startsWith('image:') && !images.some((w) => w.id === current.slice(6))) current = 'mono';
+    if (current === 'video' && !s.hasVideo) current = 'mono';
+    const pluginSelected = current.startsWith('plugin:') && (s.plugins || []).some((p) => p.id === current.slice(7) && p.enabled && p.wallpaper);
+    if (current.startsWith('plugin:') && !pluginSelected) current = 'mono';
+    if (!current.startsWith('image:') && current !== 'video' && !pluginSelected && !WALLS.some(([id]) => id === current)) current = 'mono';
     tiles.forEach((tile, i) => tile.classList.toggle('on', WALLS[i][0] === current));
-    dimRow.style.display = s.hasImage ? '' : 'none';
-    photo.classList.toggle('on', current === 'image');
-    photo.querySelector('i').style.backgroundImage = s.hasImage ? `url("${s.wallpaperUrl}")` : '';
-    photo.querySelector('span').textContent = s.hasImage ? 'Своё фото' : 'Загрузить фото';
+    video.classList.toggle('on', current === 'video');
+    dimRow.style.display = images.length || current === 'video' ? '' : 'none';
+    fitRow.style.display = current.startsWith('image:') ? '' : 'none';
+    videoRow.style.display = s.hasVideo ? '' : 'none';
+    photo.classList.remove('on');
+    pluginWalls.replaceChildren(...(s.plugins || []).filter((p) => p.enabled && p.wallpaper).map((plugin) => h('button', {
+      class: 'walltile w-plugin' + (current === 'plugin:' + plugin.id ? ' on' : ''),
+      title: plugin.wallpaper.name,
+      style: `background-image:linear-gradient(${plugin.wallpaper.angle}deg, ${plugin.wallpaper.colors.join(', ')})`,
+      onclick: () => set('wallpaper', 'plugin:' + plugin.id),
+    }, h('span', {}, plugin.wallpaper.name))));
+    photos.replaceChildren(...images.map((image, i) => {
+      const tile = h('button', {
+        class: 'walltile w-photo' + (current === 'image:' + image.id ? ' on' : ''),
+        title: image.name, style: `background-image:url("${image.url}")`,
+        onclick: () => set('wallpaper', 'image:' + image.id),
+      }, h('span', {}, image.name || `Фото ${i + 1}`));
+      const remove = h('button', { class: 'wall-photo-remove', title: 'Удалить фото', onclick: () => send('remove_wallpaper_image', { id: image.id }) }, icon('x', 13));
+      return h('div', { class: 'wall-photo-item' }, tile, remove);
+    }));
     dim.value = s.wallpaperDim ?? 35;
-    dimRow.querySelector('.photo-remove').style.display = s.hasImage ? '' : 'none';
   });
   return h('div', {},
     h('div', { class: 'set wallset' },
-      h('div', { class: 'label' }, 'Обои новой вкладки', h('small', {}, 'Готовый узор, живые узоры, своё фото или GIF')),
-      h('div', { class: 'walls' }, ...tiles, photo)),
-    dimRow, always);
+      h('div', { class: 'label' }, 'Обои новой вкладки', h('small', {}, 'Готовый узор, анимированные эффекты, своё фото или видео')),
+      h('div', { class: 'walls' }, ...tiles, photo, video),
+    pluginWalls, photos),
+    dimRow, fitRow, videoRow, always);
 }
 
 /** Кнопка настроек uBlock Origin Lite: его собственная страница во вкладке. */
@@ -2887,6 +3062,7 @@ function defaultBrowserSetting() {
 // Параметры разбиты по разделам: полоса разделов сверху, ниже — карточки выбранного.
 // Поиск в шапке ищет по всем разделам сразу.
 let settingsCat = 'general';
+let settingsFocus = null;
 
 function darkSitesRow() {
   const chips = h('div', { class: 'pw-never' });
@@ -2922,7 +3098,9 @@ const SETTINGS_CATS = [
       setting('Поисковая система', 'Для адресной строки и строки поиска на новой вкладке',
         segmented(S.engines.map((e) => [e.id, e.name]), () => S.search, (value) => set('search', value))),
       setting('Переводить страницы сами', 'Сайты не на русском языке сразу переводятся на месте — как кнопкой «Перевести». Оригинал всегда можно вернуть той же кнопкой',
-        toggle(() => S.settings.autoTranslate, (value) => set('auto_translate', value)))),
+        toggle(() => S.settings.autoTranslate, (value) => set('auto_translate', value))),
+      setting('Подсказки в адресной строке', 'Показывать избранное, историю, исправления и варианты поискового запроса при вводе',
+        toggle(() => S.settings.searchSuggestions !== false, (value) => set('search_suggestions', value)))),
     h('div', { class: 'card' }, h('h2', {}, 'Данные браузера'),
       setting('Папка с данными', 'Профиль, избранное, история, пароли и обои — всё хранится здесь на этом компьютере',
         h('button', { class: 'text-btn outline', onclick: () => send('open_data_dir') }, 'Открыть папку'))),
@@ -2942,16 +3120,19 @@ const SETTINGS_CATS = [
       ...paletteFree([colorSetting(),
         setting('Подкрасить рамку окна', 'Полоса вкладок и панель слегка окрашиваются в цвет браузера',
           toggle(() => S.settings.tintFrame, (value) => set('tint_frame', value)))]),
+      setting('Цвет панели от сайта', 'Верхняя панель мягко подстраивается под цвет активной страницы; особенно заметно в режиме «Остров»',
+        toggle(() => S.settings.siteTint, (value) => set('site_tint', value))),
       glassSetting(),
       setting('Тёмная тема для всех сайтов', 'Светлые сайты становятся тёмными, картинки и видео не меняются. Для одного сайта — меню «⋯» → «Тёмная тема для этого сайта»',
         toggle(() => S.settings.darkAll, (value) => set('dark_all', value))),
       darkSitesRow()),
-    h('div', { class: 'card' }, h('h2', {}, 'Узоры и свои обои'), wallpaperSetting()),
+    h('div', { class: 'card', id: 'wallpapers-card' }, h('h2', {}, 'Узоры и свои обои'), wallpaperSetting()),
     h('div', { class: 'card' }, h('h2', {}, 'Движение'),
       setting('Анимации', 'Как быстро и с каким характером всё появляется',
         segmented([['smooth', 'Плавные'], ['fast', 'Быстрые'], ['bouncy', 'Пружинистые'], ['off', 'Без анимаций']],
           () => S.settings.motion, (value) => set('motion', value))),
       typeof splashSetting === 'function' && splashSetting()),
+    pluginsCard(),
   ]],
   ['layout', 'Панели и вкладки', () => [
     presetsCard(),
@@ -3059,6 +3240,11 @@ function settingsPage() {
   // значения выставляем после вставки в документ, когда известны размеры кнопок
   requestAnimationFrame(() => {
     settingsUpdaters.forEach((update) => update());
+    if (settingsFocus) {
+      const target = document.getElementById(settingsFocus + '-card');
+      settingsFocus = null;
+      target?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
     // в узком окне разделы листаются вбок: выбранный должен быть на виду
     const on = nav.querySelector('.on');
     if (on) nav.scrollLeft = Math.max(0, on.offsetLeft - nav.clientWidth / 2 + on.offsetWidth / 2);
@@ -3208,9 +3394,14 @@ document.addEventListener('keydown', (event) => {
   else if (activeTab()?.loading) send('stop');
 });
 window.addEventListener('contextmenu', (event) => {
+  const input = event.target.closest('input[type=text], textarea');
+  if (!input) return;
   event.preventDefault();
-  const input = event.target.closest('input[type=text]');
-  if (input) openInputMenu(input, event.clientX, event.clientY);
+  event.stopPropagation();
+  // showMenu('input') намеренно оставляет библиотеку/параметры под меню.
+  if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
+    openInputMenu(input, event.clientX, event.clientY);
+  }
 });
 
 // ---------- вызовы из Rust ----------
@@ -3241,6 +3432,7 @@ window.ui = {
     dlAnimTimer = setTimeout(() => el.downloads.classList.remove('bounce'), 1300);
   },
   dataCleared: () => toast('Данные сайтов удалены'),
+  wallpaperAdjustment,
   toast,
   passwordOffer,
   updateReady,
@@ -3813,6 +4005,26 @@ function myButtonsCard() {
       h('div', { class: 'controls' }, name, url,
         current && current.url.startsWith('http') && h('button', { class: 'text-btn outline', onclick: () => add(current.title || '', current.url) }, 'Текущий сайт'),
         h('button', { class: 'text-btn primary', onclick: () => add(name.value, url.value) }, 'Добавить'))));
+}
+
+function pluginsCard() {
+  const plugins = S.plugins || [];
+  const rows = plugins.length ? plugins.map((plugin) => {
+    const enabled = toggle(() => !!(S.plugins || []).find((p) => p.id === plugin.id)?.enabled,
+      (value) => send('plugin_toggle', { id: plugin.id, enabled: value }));
+    return setting(plugin.name,
+      `${plugin.description || 'Плагин без описания'} · v${plugin.version || '1.0.0'} · ${[
+        plugin.theme && 'тема', plugin.icon && 'значок окна', plugin.wallpaper && 'обои', plugin.splash && 'заставка', plugin.widgets?.length && `виджеты: ${plugin.widgets.length}`,
+      ].filter(Boolean).join(', ')}`,
+      enabled,
+      confirmButton('Удалить', 'Удалить плагин?', () => send('plugin_remove', { id: plugin.id })));
+  }) : [h('div', { class: 'pw-empty' }, 'Плагины не установлены. Импортируйте JSON-пакет из папки или создайте свой по docs/plugin-api.md.')];
+  return h('div', { class: 'card plugin-card' },
+    h('h2', {}, 'Плагины и модификации'),
+    h('p', { class: 'ext-hint' }, 'Пакеты могут добавлять темы, значок окна, градиентные обои, заставку и простые виджеты. Это только данные: плагины не запускают код и не читают страницы, пароли или файлы.'),
+    h('div', { class: 'set' }, h('div', { class: 'label' }, 'Добавить модификацию', h('small', {}, 'Выберите JSON-файл плагина Alloy')),
+      h('div', { class: 'controls' }, h('button', { class: 'text-btn primary', onclick: () => send('plugin_import') }, 'Импортировать'))),
+    h('div', { class: 'plugin-list' }, ...rows));
 }
 
 function islandSettings() {
@@ -4575,16 +4787,27 @@ let splashRun = 0;
 /** Играет заставку; preview — показ из параметров, тогда Rust не трогаем. */
 function playSplash(kind, preview = false) {
   const box = $('#splash');
-  if (!SPLASHES[kind] && kind !== 'off') kind = SPLASH_DEFAULT;
-  const info = SPLASHES[kind];
+  let pluginSplash = kind.startsWith('plugin:')
+    ? (S.plugins || []).find((plugin) => plugin.id === kind.slice(7) && plugin.enabled)?.splash
+    : null;
+  if (!SPLASHES[kind] && !pluginSplash && kind !== 'off') kind = SPLASH_DEFAULT;
+  if (kind.startsWith('plugin:') && !pluginSplash) kind = SPLASH_DEFAULT;
+  const info = pluginSplash ? { ms: pluginSplash.duration_ms } : SPLASHES[kind];
   if (!info) { if (!preview) send('splash_done'); return; }
-  box.className = 'show s-' + kind;
+  box.className = 'show s-' + (pluginSplash ? 'plugin' : kind);
   reportHubShape(); // если заставку показывают из параметров — на время на всё окно
-  const title = h('div', { class: 'stitle' }, ...[...'Alloy'].map((ch, i) => h('span', { style: `--i:${i}` }, ch)));
+  const title = pluginSplash
+    ? h('div', { class: 'stitle plugin-stitle' }, pluginSplash.title)
+    : h('div', { class: 'stitle' }, ...[...'Alloy'].map((ch, i) => h('span', { style: `--i:${i}` }, ch)));
   const logo = h('div', { class: 'slogo' });
-  logo.innerHTML = SPLASH_SCENES[kind]();
-  box.replaceChildren(h('div', { class: 'sbg' }), kind === 'hexgrid' ? h('canvas', { class: 'scanvas' }) : '',
-    h('div', { class: 'scenter' }, logo, title, h('div', { class: 'sbar' }, h('i'))));
+  if (pluginSplash) logo.append(h('span', { class: 'plugin-splash-mark' }, 'A'));
+  else logo.innerHTML = SPLASH_SCENES[kind]();
+  const splashBg = h('div', { class: 'sbg' });
+  if (pluginSplash) splashBg.style.backgroundImage = `linear-gradient(135deg, ${pluginSplash.colors.join(', ')})`;
+  box.replaceChildren(splashBg, !pluginSplash && kind === 'hexgrid' ? h('canvas', { class: 'scanvas' }) : '',
+    h('div', { class: 'scenter' }, logo, title,
+      pluginSplash?.subtitle && h('p', { class: 'plugin-splash-subtitle' }, pluginSplash.subtitle),
+      h('div', { class: 'sbar' }, h('i'))));
   if (kind === 'hexgrid') hexCanvas(box.querySelector('canvas'), performance.now() + 1500);
   if (kind === 'blueprint') {
     // рамка листа, как на настоящем чертеже
@@ -4614,13 +4837,18 @@ function playSplash(kind, preview = false) {
 
 function splashSetting() {
   const show = h('button', { class: 'text-btn outline', onclick: () => playSplash(S.settings.splash, true) }, 'Показать');
-  const options = [...Object.entries(SPLASHES).map(([id, s]) => [id, s.name]), ['off', 'Без заставки']];
+  const options = [
+    ...Object.entries(SPLASHES).map(([id, s]) => [id, s.name]),
+    ...(S.plugins || []).filter((plugin) => plugin.enabled && plugin.splash).map((plugin) => ['plugin:' + plugin.id, plugin.splash.title]),
+    ['off', 'Без заставки'],
+  ];
   const chips = options.map(([id, name]) => h('button', {
     class: 'setcat',
     onclick: () => { set('splash', id); if (id !== 'off') playSplash(id, true); },
   }, name));
   settingsUpdaters.push(() => {
-    const current = SPLASHES[S.settings.splash] || S.settings.splash === 'off' ? S.settings.splash : SPLASH_DEFAULT;
+    const pluginCurrent = (S.plugins || []).some((plugin) => plugin.enabled && plugin.splash && S.settings.splash === 'plugin:' + plugin.id);
+    const current = SPLASHES[S.settings.splash] || pluginCurrent || S.settings.splash === 'off' ? S.settings.splash : SPLASH_DEFAULT;
     chips.forEach((chip, i) => chip.classList.toggle('on', options[i][0] === current));
     show.disabled = current === 'off';
   });

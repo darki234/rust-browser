@@ -82,6 +82,21 @@ await check('открывается страница во вкладке', async
   await waitFor(() => ui.evaluate('activeTab().url.startsWith("file:") && !activeTab().loading'));
 });
 
+await check('ссылка открывается одним щелчком', async () => {
+  const server = createServer((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end('<title>One click</title><p>Открыто</p>'); });
+  await new Promise((r) => server.listen(8765, '127.0.0.1', r));
+  try {
+    const page = await connect((t) => t.url === FIXTURE);
+    try {
+      const [x, y] = await page.evaluate(`(() => { const a = document.createElement('a'); a.href = 'http://127.0.0.1:8765/one-click'; a.textContent = 'Одно нажатие'; a.style.cssText = 'position:fixed;z-index:999999;left:24px;top:24px;padding:18px;background:#fff'; document.body.append(a); const r = a.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      for (const type of ['mousePressed', 'mouseReleased']) await page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+      await waitFor(() => ui.evaluate("activeTab()?.url.includes(':8765/one-click')"));
+      await ui.evaluate(`send('navigate', { text: ${JSON.stringify(FIXTURE)} })`);
+      await waitFor(() => ui.evaluate('activeTab().url.startsWith("file:") && !activeTab().loading'));
+    } finally { page.close(); }
+  } finally { server.close(); }
+});
+
 await check('выделенный текст — кнопки «Перевести», «Копировать», «Искать в интернете»', async () => {
   const page = await connect((t) => t.url === FIXTURE);
   try {
@@ -109,6 +124,11 @@ await check('новая вкладка открывается и закрыва�
   await waitFor(async () => (await tabsCount()) === before + 1 && (await ui.evaluate('activeTab().start')));
   await ui.evaluate("send('close_tab', { id: S.active })");
   await waitFor(async () => (await tabsCount()) === before);
+});
+
+await check('закрытие последней вкладки оставляет браузер открытым', async () => {
+  await ui.evaluate("for (const tab of [...S.tabs]) send('close_tab', { id: tab.id })");
+  await waitFor(() => ui.evaluate('S.tabs.length === 1 && activeTab().start'));
 });
 
 await check('меню «⋯» открывается поверх страницы', async () => {
@@ -168,6 +188,15 @@ await check('обои меняются', async () => {
   await waitFor(async () => (await tabsCount()) === before);
 });
 
+await check('настройка фотообоев предлагает предпросмотр, готово и отмену', async () => {
+  await ui.evaluate("ui.wallpaperAdjustment({ id: 'e2e-preview', url: 'http://rb.localhost/wallpaper/default', previous: 'mono', fit: 'cover' })");
+  await waitFor(() => ui.evaluate("!!document.querySelector('.wall-adjust[role=dialog]')"));
+  await ui.evaluate("document.querySelector('.wall-adjust-fit button:nth-child(2)').click()");
+  if (await ui.evaluate("document.querySelector('.wall-adjust-preview img').style.objectFit") !== 'contain') throw new Error('режим показа целого фото не применился');
+  await ui.evaluate("document.querySelector('.wall-adjust-actions .primary').click(); send('set', { key: 'wallpaper_fit', value: 'cover' })");
+  await waitFor(() => ui.evaluate("!document.querySelector('.wall-adjust')"));
+});
+
 await check('цвет браузера и вертикальные вкладки', async () => {
   await ui.evaluate("send('set', { key: 'accent', value: '#e5484d' }); send('set', { key: 'bar_style', value: 'vertical' })");
   await waitFor(() => ui.evaluate("document.body.classList.contains('bar-vertical') && lastChromeKey.startsWith('0|')"));
@@ -195,6 +224,12 @@ await check('боковая панель открывается и закрыв�
 await check('параметры по разделам и поиск по ним', async () => {
   await ui.evaluate("openHub('settings')");
   await waitFor(() => ui.evaluate("document.querySelectorAll('.setcat').length === 8"));
+  await ui.evaluate("openSettingsCat('layout')");
+  await waitFor(() => ui.evaluate("!!document.querySelector('.mybtn-add input')"));
+  await ui.evaluate("document.querySelector('.mybtn-add input').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 80 }))");
+  await waitFor(() => ui.evaluate("menuKind === 'input' && layerKind === 'menu' && hubSection === 'settings'"));
+  await ui.evaluate('closeMenu()');
+  await waitFor(() => ui.evaluate("layerKind === 'hub' && hubSection === 'settings'"));
   await ui.evaluate("openSettingsCat('privacy')");
   await waitFor(() => ui.evaluate("[...document.querySelectorAll('.card h2')].some((h) => h.textContent === 'Пароли')"));
   await ui.evaluate("el.hubq.value = 'прозрачн'; el.hubq.dispatchEvent(new Event('input'))");
@@ -350,6 +385,17 @@ await check('тема AMOLED и прозрачные панели', async () => 
   await waitFor(() => ui.evaluate("document.body.classList.contains('amoled') && document.body.classList.contains('glass') && getComputedStyle(document.body).getPropertyValue('--bg').trim() === '#000000'"));
   await ui.evaluate("send('set', { key: 'theme', value: 'dark' }); send('set', { key: 'glass', value: 0 })");
   await waitFor(() => ui.evaluate("!document.body.classList.contains('amoled') && !document.body.classList.contains('glass')"));
+});
+
+await check('плагины применяют только декларативную тему, обои и виджеты', async () => {
+  const old = await ui.evaluate("JSON.stringify(S.plugins || [])");
+  const oldWall = await ui.evaluate('S.settings.wallpaper');
+  await ui.evaluate(`S.plugins = [{ id: 'e2e-pack', name: 'E2E pack', enabled: true, theme: { accent: '#d88b68', background: '#17151b' }, wallpaper: { name: 'E2E gradient', angle: 135, colors: ['#49364f', '#202333'] }, splash: { title: 'E2E splash', subtitle: 'Проверка', colors: ['#49364f', '#202333'], duration_ms: 2200 }, widgets: [{ id: 'hello', title: 'Приветствие', text: 'Тестовый виджет', url: 'https://example.org/' }] }]; S.settings.wallpaper = 'plugin:e2e-pack'; appearanceKey = null; wallKey = null; applyAppearance(S.settings); renderWallpaper()`);
+  await waitFor(() => ui.evaluate("document.body.dataset.wall === 'plugin' && document.getElementById('wall').style.backgroundImage.includes('linear-gradient')"));
+  const text = await ui.evaluate("renderWidget({ id: 'e2e-widget', kind: 'plugin', pluginId: 'e2e-pack', widgetId: 'hello' }).textContent");
+  if (!text.includes('Тестовый виджет') || !text.includes('Приветствие')) throw new Error('виджет не отрисовался: ' + text);
+  await ui.evaluate("playSplash('plugin:e2e-pack', true); document.querySelector('#splash').onmousedown();");
+  await ui.evaluate(`S.plugins = ${old}; S.settings.wallpaper = ${JSON.stringify(oldWall)}; appearanceKey = null; wallKey = null; applyAppearance(S.settings); renderStart()`);
 });
 
 await check('менеджер паролей сохраняет и подставляет пароль', async () => {

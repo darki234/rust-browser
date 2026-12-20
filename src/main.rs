@@ -14,6 +14,7 @@ mod suggest;
 mod sync;
 mod icons;
 mod autofill;
+mod plugins;
 mod installer;
 mod store;
 mod system;
@@ -282,6 +283,8 @@ struct Tab {
     hung_at: Option<Instant>,
     /// Язык страницы — чтобы предложить перевод.
     lang: String,
+    /// Цвет верхней части страницы — для мягкой окраски панели.
+    site_color: Option<[u8; 3]>,
     /// Страница переведена на месте (кнопка покажет «оригинал»). Ставит только браузер
     /// по команде пользователя — страница сама включить перевод не может.
     translated: bool,
@@ -327,6 +330,7 @@ impl Tab {
             retries: (String::new(), 0, None),
             hung_at: None,
             lang: String::new(),
+            site_color: None,
             translated: false,
             tr_inflight: 0,
             quota: (Instant::now(), 0),
@@ -426,6 +430,9 @@ struct App {
     ext_removed: std::collections::BTreeMap<String, u64>,
     /// Виджеты новой вкладки (погода, заметка, дела…) с их содержимым.
     widgets: Vec<Value>,
+    /// Плагины только с проверенными декларативными данными (без кода).
+    plugins: Vec<plugins::Manifest>,
+    enabled_plugins: Vec<String>,
     /// Предзагрузка с плитки: (вкладка, адрес, скрытый webview, который уже грузит сайт).
     prewarm: Option<(u32, String, WebView)>,
     /// Группы вкладок.
@@ -588,14 +595,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build(&event_loop)?;
 
     let mut store = Store::load(data_dir());
-    // видеообоев больше нет: кто их выбирал — на «Без узора», копию своего видео убираем
-    if store.settings.wallpaper == "video" || store.settings.wallpaper.starts_with("live:") {
+    let plugins = plugins::load_all(&data_dir());
+    let mut enabled_plugins: Vec<String> = store.read_named("plugins-enabled.json");
+    enabled_plugins.retain(|id| plugins.iter().any(|plugin| &plugin.id == id));
+    let mut migrated_settings = false;
+    if let Some(id) = store.settings.wallpaper.strip_prefix("plugin:") {
+        if !enabled_plugins.iter().any(|enabled| enabled == id)
+            || !plugins.iter().any(|plugin| plugin.id == id && plugin.wallpaper.is_some())
+        {
+            store.settings.wallpaper = "mono".into();
+            migrated_settings = true;
+        }
+    }
+    if let Some(id) = store.settings.splash.strip_prefix("plugin:") {
+        if !enabled_plugins.iter().any(|enabled| enabled == id)
+            || !plugins.iter().any(|plugin| plugin.id == id && plugin.splash.is_some())
+        {
+            store.settings.splash = "alloy".into();
+            migrated_settings = true;
+        }
+    }
+    if store.settings.search == "bing" {
+        store.settings.search = ENGINES[0].0.to_string();
+        migrated_settings = true;
+    }
+    // Живые обои из старой экспериментальной галереи больше не поставляются.
+    if store.settings.wallpaper.starts_with("live:") {
         store.settings.wallpaper = "mono".into();
-        store.save_settings();
+        migrated_settings = true;
     }
-    for ext in ["mp4", "webm"] {
-        let _ = std::fs::remove_file(data_dir().join(format!("wallpaper-video.{ext}")));
-    }
+    if migrated_settings { store.save_settings(); }
     let dark = theme_dark(&store.settings.theme).unwrap_or(window.theme() == WindowTheme::Dark);
     let keys = Arc::new(KeyState::default());
     apply_shortcuts(&keys, &store.settings.shortcuts);
@@ -630,7 +659,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = proxy.send_event(UserEvent::NetSuggest(seq, list));
         })
     };
-    let ui = build_ui(&window, proxy.clone(), &mut web_context, keys.clone(), inprivate, dark, &splash, network.clone())?;
+    let ui = build_ui(&window, proxy.clone(), &mut web_context, keys.clone(), inprivate, dark, &splash, &plugins, &enabled_plugins, network.clone())?;
     let vault: passwords::Vault = store.read_named("passwords.json");
 
     let mut app = App {
@@ -667,6 +696,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ext_quiet: Default::default(),
         ext_removed: Default::default(),
         widgets: Vec::new(),
+        plugins,
+        enabled_plugins,
         prewarm: None,
         update_ready: false,
         last_update_check: instant_ago(Duration::from_secs(3600 - 20)),
@@ -730,6 +761,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         zapret_running: false,
         quit: false,
     };
+    app.update_window_icon();
     app.apply_theme();
     app.load_downloads();
     if app.store.settings.sidebar_open {
@@ -935,6 +967,8 @@ fn build_ui(
     inprivate: bool,
     dark: bool,
     splash: &str,
+    plugins: &[plugins::Manifest],
+    enabled_plugins: &[String],
     network: Option<wry::ProxyConfig>,
 ) -> wry::Result<WebView> {
     let html = include_str!("ui/index.html")
@@ -946,6 +980,11 @@ fn build_ui(
         "version": env!("CARGO_PKG_VERSION"),
         "engine": engine,
         "splash": splash,
+        "plugins": plugins.iter().map(|plugin| {
+            let mut value = serde_json::to_value(plugin).unwrap_or_else(|_| json!({}));
+            value["enabled"] = json!(enabled_plugins.contains(&plugin.id));
+            value
+        }).collect::<Vec<_>>(),
     });
     let (width, height) = window_size(window);
 
@@ -956,6 +995,7 @@ fn build_ui(
         // Значки сайтов качаются в фоне: интерфейс получит ответ, когда он будет готов.
         .with_asynchronous_custom_protocol("rb".into(), |_, request, responder| {
             let path = request.uri().path().to_string();
+            let range = request.headers().get(wry::http::header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
             if let Some(host) = path.strip_prefix("/siteicon/").map(str::to_string) {
                 std::thread::spawn(move || {
                     let response = match icons::get(&icons::cache_dir(&data_dir()), &host) {
@@ -1014,7 +1054,7 @@ fn build_ui(
                 }
                 return;
             }
-            responder.respond(serve_local(&path));
+            responder.respond(serve_local(&path, range.as_deref()));
         })
         .with_initialization_script(format!("window.__BOOT__ = {boot};"))
         .with_html(html)
@@ -1105,6 +1145,7 @@ fn build_tab(app: &mut App, id: u32, bounds: Rect) -> wry::Result<WebView> {
         .with_initialization_script(passwords::PAGE_SCRIPT)
         .with_initialization_script(webstore::STORE_SCRIPT)
         .with_initialization_script(SCROLL_SCRIPT)
+        .with_initialization_script(SITE_COLOR_SCRIPT)
         .with_initialization_script(SELECTION_SCRIPT)
         .with_initialization_script(PREFETCH_SCRIPT)
         .with_initialization_script(BOOST_SCRIPT)
@@ -1448,6 +1489,8 @@ impl App {
     }
 
     fn focus_content(&self) {
+        // Delete действует только пока фокус в интерфейсе браузера, а не в поле сайта.
+        self.keys.delete_tab.store(false, Ordering::Relaxed);
         match self.active_webview() {
             Some(webview) if self.overlay != Overlay::Full => {
                 let _ = webview.focus();
@@ -1462,6 +1505,14 @@ impl App {
         self.push_state(); // интерфейс должен знать активную вкладку до фокуса
         let _ = self.ui.focus();
         let _ = self.ui.evaluate_script("ui.focusUrl()");
+    }
+
+    fn update_window_icon(&self) {
+        let generated = self.plugins.iter()
+            .find(|plugin| self.enabled_plugins.contains(&plugin.id))
+            .and_then(|plugin| plugin.icon.as_ref())
+            .and_then(|icon| Icon::from_rgba(icon.rgba_64(), 64, 64).ok());
+        self.window.set_window_icon(generated.or_else(|| Icon::from_resource(1, None).ok()));
     }
 
     fn update_title(&self) {
@@ -1899,6 +1950,7 @@ impl App {
                     tab.pw_form = false;
                     tab.video = false;
                     tab.translated = false;
+                    tab.site_color = None;
                     tab.tr_inflight = 0;
                     tab.af_card = false;
                     tab.af_address = false;
@@ -2116,6 +2168,8 @@ impl App {
                 }
             },
             UserEvent::PageFocused(id) => {
+                // Страница снова получила фокус: Delete должен редактировать текст, а не закрывать вкладку.
+                self.keys.delete_tab.store(false, Ordering::Relaxed);
                 // щелчок по живой странице вокруг библиотеки или меню закрывает их, как раньше по затемнению
                 if self.hub_shape.is_some() && self.overlay == Overlay::Full {
                     let _ = self.ui.evaluate_script("if (menuKind) closeMenu(); else closeHub()");
@@ -2730,6 +2784,7 @@ impl App {
                 _ => return,
             },
             "tint_frame" => settings.tint_frame = value.as_bool().unwrap_or(settings.tint_frame),
+            "site_tint" => settings.site_tint = value.as_bool().unwrap_or(settings.site_tint),
             "wallpaper_always" => {
                 settings.wallpaper_always = value.as_bool().unwrap_or(settings.wallpaper_always)
             }
@@ -2746,6 +2801,9 @@ impl App {
                 }
                 return;
             }
+            "search_suggestions" => {
+                settings.search_suggestions = value.as_bool().unwrap_or(settings.search_suggestions);
+            }
             "motion" | "bar_style" | "newtab_layout" | "splash" | "tile_size" => {
                 let allowed: &[&str] = match key {
                     "motion" => &["smooth", "fast", "bouncy", "off"],
@@ -2754,7 +2812,11 @@ impl App {
                     "bar_style" => &["classic", "compact", "floating", "vertical", "island"],
                     _ => &["clock", "minimal", "tiles", "greeting"],
                 };
-                let Some(choice) = value.as_str().filter(|v| allowed.contains(v)) else { return };
+                let Some(choice) = value.as_str() else { return };
+                let plugin_splash = key == "splash" && choice.strip_prefix("plugin:").is_some_and(|id|
+                    self.enabled_plugins.iter().any(|enabled| enabled == id)
+                        && self.plugins.iter().any(|plugin| plugin.id == id && plugin.splash.is_some()));
+                if !allowed.contains(&choice) && !plugin_splash { return; }
                 match key {
                     "motion" => settings.motion = choice.to_string(),
                     "bar_style" => settings.bar_style = choice.to_string(),
@@ -2769,8 +2831,10 @@ impl App {
                 }
             }
             "wallpaper" => match value.as_str() {
-                // своё фото можно выбрать, только если оно уже загружено
+                Some(value) if value.strip_prefix("plugin:").is_some_and(|id| self.enabled_plugins.iter().any(|p| p == id) && self.plugins.iter().any(|p| p.id == id && p.wallpaper.is_some())) => settings.wallpaper = value.to_string(),
                 Some("image") if wallpaper_file().is_none() => return,
+                Some(value) if value.strip_prefix("image:").is_some_and(|id| wallpaper_file_id(id).is_some()) => settings.wallpaper = value.to_string(),
+                Some("video") if video_file().is_none() => return,
                 Some(name) if WALLPAPERS.contains(&name) => settings.wallpaper = name.to_string(),
                 _ => return,
             },
@@ -2842,6 +2906,11 @@ impl App {
                     settings.glass = glass.min(100) as u32;
                 }
             }
+            "wallpaper_fit" => {
+                if let Some(fit) = value.as_str().filter(|fit| matches!(*fit, "cover" | "contain")) {
+                    settings.wallpaper_fit = fit.to_string();
+                } else { return; }
+            }
             "wallpaper_dim" => {
                 if let Some(dim) = value.as_u64() {
                     settings.wallpaper_dim = dim.min(85) as u32;
@@ -2853,25 +2922,115 @@ impl App {
         self.dirty = true;
     }
 
+    /// Устанавливает JSON-пакет с пользовательским выбором файла; произвольный код не исполняется.
+    fn import_plugin(&mut self) {
+        let Some(path) = platform::pick_file(self.window.hwnd(), "Плагин Alloy (JSON)", "*.json") else { return };
+        match plugins::install(Path::new(&path), &data_dir()) {
+            Ok(plugin) => {
+                self.plugins = plugins::load_all(&data_dir());
+                self.widgets.retain(|widget| {
+                    widget["pluginId"].as_str() != Some(plugin.id.as_str())
+                        || plugin.widgets.iter().any(|spec| Some(spec.id.as_str()) == widget["widgetId"].as_str())
+                });
+                self.store.write_named("widgets.json", &self.widgets);
+                if !self.enabled_plugins.contains(&plugin.id) { self.enabled_plugins.push(plugin.id.clone()); }
+                self.store.write_named("plugins-enabled.json", &self.enabled_plugins);
+                self.update_window_icon();
+                let _ = self.ui.evaluate_script(&format!("ui.toast({:?})", format!("Плагин «{}» установлен", plugin.name)));
+                self.dirty = true;
+            }
+            Err(error) => {
+                let _ = self.ui.evaluate_script(&format!("ui.toast({:?})", error));
+            }
+        }
+    }
+
+    fn set_plugin_enabled(&mut self, id: &str, enabled: bool) {
+        if !self.plugins.iter().any(|plugin| plugin.id == id) { return; }
+        if enabled {
+            if !self.enabled_plugins.iter().any(|current| current == id) { self.enabled_plugins.push(id.to_string()); }
+        } else {
+            self.enabled_plugins.retain(|current| current != id);
+            let mut changed_settings = false;
+            if self.store.settings.wallpaper == format!("plugin:{id}") {
+                self.store.settings.wallpaper = "mono".into();
+                changed_settings = true;
+            }
+            if self.store.settings.splash == format!("plugin:{id}") {
+                self.store.settings.splash = "alloy".into();
+                changed_settings = true;
+            }
+            if changed_settings { self.store.save_settings(); }
+        }
+        self.store.write_named("plugins-enabled.json", &self.enabled_plugins);
+        self.update_window_icon();
+        self.dirty = true;
+    }
+
+    fn remove_plugin(&mut self, id: &str) {
+        let Some(plugin) = self.plugins.iter().find(|plugin| plugin.id == id) else { return };
+        let name = plugin.name.clone();
+        if let Err(error) = plugins::remove(id, &data_dir()) {
+            let _ = self.ui.evaluate_script(&format!("ui.toast({:?})", error));
+            return;
+        }
+        self.plugins.retain(|plugin| plugin.id != id);
+        self.enabled_plugins.retain(|current| current != id);
+        self.store.write_named("plugins-enabled.json", &self.enabled_plugins);
+        self.widgets.retain(|widget| widget["pluginId"].as_str() != Some(id));
+        self.store.write_named("widgets.json", &self.widgets);
+        let mut changed_settings = false;
+        if self.store.settings.wallpaper == format!("plugin:{id}") { self.store.settings.wallpaper = "mono".into(); changed_settings = true; }
+        if self.store.settings.splash == format!("plugin:{id}") { self.store.settings.splash = "alloy".into(); changed_settings = true; }
+        if changed_settings { self.store.save_settings(); }
+        self.update_window_icon();
+        let _ = self.ui.evaluate_script(&format!("ui.toast({:?})", format!("Плагин «{name}» удалён")));
+        self.dirty = true;
+    }
+
+    /// Копирует выбранное видео в папку данных: исходник можно будет убрать.
+    fn set_wallpaper_video(&mut self, source: &Path) {
+        let ext = source.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !VIDEO_TYPES.iter().any(|(known, _)| *known == ext) { return; }
+        let target = data_dir().join(format!("wallpaper-video.{ext}"));
+        let temp = data_dir().join(format!("wallpaper-video.{ext}.tmp"));
+        if std::fs::copy(source, &temp).is_err() { return; }
+        if let Some((old, _)) = video_file() { let _ = std::fs::remove_file(old); }
+        if std::fs::rename(&temp, &target).is_err() { let _ = std::fs::remove_file(temp); return; }
+        self.store.settings.wallpaper = "video".into();
+        self.store.settings.wallpaper_version = self.store.settings.wallpaper_version.saturating_add(1);
+        self.store.save_settings();
+        self.dirty = true;
+    }
+
     /// Копирует выбранное фото в папку данных: обои не пропадут, если исходник удалят.
     fn set_wallpaper_image(&mut self, source: &Path) {
-        let ext = source
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        if !IMAGE_TYPES.iter().any(|(known, _)| *known == ext) {
+        let ext = source.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !IMAGE_TYPES.iter().any(|(known, _)| *known == ext) { return; }
+        if wallpaper_images().len() >= 24 {
+            let _ = self.ui.evaluate_script("ui.toast('Можно сохранить не больше 24 фотообоев')");
             return;
         }
-        if let Some((old, _)) = wallpaper_file() {
-            let _ = std::fs::remove_file(old);
-        }
-        if std::fs::copy(source, data_dir().join(format!("wallpaper.{ext}"))).is_err() {
-            return;
-        }
-        let settings = &mut self.store.settings;
-        settings.wallpaper = "image".into();
-        settings.wallpaper_version += 1;
+        static IMAGE_ID: AtomicU64 = AtomicU64::new(0);
+        let stamp = unix_now();
+        let id = loop {
+            let candidate = format!("{stamp}-{}-{}", std::process::id(), IMAGE_ID.fetch_add(1, Ordering::Relaxed));
+            if wallpaper_file_id(&candidate).is_none() { break candidate; }
+        };
+        let target = data_dir().join(format!("wallpaper-extra-{id}.{ext}"));
+        if std::fs::copy(source, &target).is_err() { return; }
+        let previous_wallpaper = self.store.settings.wallpaper.clone();
+        let previous_fit = self.store.settings.wallpaper_fit.clone();
+        self.store.settings.wallpaper = format!("image:{id}");
+        self.store.settings.wallpaper_version = self.store.settings.wallpaper_version.saturating_add(1);
         self.store.save_settings();
+        let preview = json!({
+            "id": id,
+            "url": format!("http://rb.localhost/wallpaper/{id}?v={}", self.store.settings.wallpaper_version),
+            "previous": previous_wallpaper,
+            "fit": previous_fit,
+        });
+        let _ = self.ui.evaluate_script(&format!("ui.wallpaperAdjustment({preview})"));
         self.dirty = true;
     }
 
@@ -2895,6 +3054,7 @@ impl App {
         match message["cmd"].as_str().unwrap_or("") {
             "ready" => {
                 self.sent.clear(); // интерфейс перезагрузился — нужно всё состояние
+                self.keys.delete_tab.store(true, Ordering::Relaxed);
                 self.dirty = true;
             }
             // виджеты новой вкладки: список целиком (порядок, размеры, текст заметок и дел)
@@ -2977,6 +3137,9 @@ impl App {
             "minimize" => self.window.set_minimized(true),
             "maximize" => self.window.set_maximized(!self.window.is_maximized()),
             "close" => self.quit = true,
+            "delete_tab_mode" => {
+                self.keys.delete_tab.store(message["enabled"].as_bool().unwrap_or(false), Ordering::Relaxed);
+            }
             "drag" => {
                 let _ = self.window.drag_window();
             }
@@ -3757,6 +3920,31 @@ impl App {
                     self.set_wallpaper_image(Path::new(&path));
                 }
             }
+            "pick_wallpaper_video" => {
+                if let Some(path) = platform::pick_file(self.window.hwnd(), "Видео", "*.mp4;*.webm") {
+                    self.set_wallpaper_video(Path::new(&path));
+                }
+            }
+            "plugin_import" => self.import_plugin(),
+            "plugin_toggle" => self.set_plugin_enabled(&text("id"), message["enabled"].as_bool().unwrap_or(false)),
+            "plugin_remove" => self.remove_plugin(&text("id")),
+            "remove_wallpaper_video" => {
+                if let Some((file, _)) = video_file() { let _ = std::fs::remove_file(file); }
+                if self.store.settings.wallpaper == "video" { self.store.settings.wallpaper = "mono".into(); }
+                self.store.settings.wallpaper_version = self.store.settings.wallpaper_version.saturating_add(1);
+                self.store.save_settings();
+                self.dirty = true;
+            }
+            "remove_wallpaper_image" => {
+                let image_id = text("id");
+                if let Some((file, _)) = wallpaper_file_id(&image_id) { let _ = std::fs::remove_file(file); }
+                if self.store.settings.wallpaper == format!("image:{image_id}") || (image_id == "default" && self.store.settings.wallpaper == "image") {
+                    self.store.settings.wallpaper = "mono".into();
+                }
+                self.store.settings.wallpaper_version = self.store.settings.wallpaper_version.saturating_add(1);
+                self.store.save_settings();
+                self.dirty = true;
+            }
             "remove_wallpaper" => {
                 if let Some((file, _)) = wallpaper_file() {
                     let _ = std::fs::remove_file(file);
@@ -4194,6 +4382,7 @@ impl App {
                     "sleeping": tab.sleeping || (tab.webview.is_none() && !tab.url.is_empty()),
                     "lang": tab.lang,
                     "translated": tab.translated,
+                    "siteColor": tab.site_color,
                     "group": tab.group,
                     "dark": adblock::host_of(&tab.url).is_some_and(|h| self.store.settings.dark_sites.iter().any(|d| d == h.trim_start_matches("www."))),
                 })
@@ -4203,6 +4392,17 @@ impl App {
         let engines: Vec<Value> =
             ENGINES.iter().map(|(id, name, _)| json!({ "id": id, "name": name })).collect();
         let settings = &self.store.settings;
+        let plugins: Vec<Value> = self.plugins.iter().map(|plugin| {
+            let mut value = serde_json::to_value(plugin).unwrap_or_else(|_| json!({}));
+            value["enabled"] = json!(self.enabled_plugins.contains(&plugin.id));
+            value
+        }).collect();
+        let wall_id = settings.wallpaper.strip_prefix("image:").unwrap_or("default");
+        let wallpaper_url = format!("http://rb.localhost/wallpaper/{wall_id}?v={}", settings.wallpaper_version);
+        let wallpapers: Vec<Value> = wallpaper_images().into_iter().map(|(id, name)| json!({
+            "id": id, "name": name,
+            "url": format!("http://rb.localhost/wallpaper/{id}?v={}", settings.wallpaper_version),
+        })).collect();
         let search = if ENGINES.iter().any(|(id, ..)| *id == settings.search) {
             settings.search.as_str()
         } else {
@@ -4214,6 +4414,7 @@ impl App {
             "bookmarked": bookmarked,
             "bookmarks": self.store.bookmarks,
             "widgets": self.widgets,
+            "plugins": plugins,
             "downloads": self.downloads,
             "adblock": settings.adblock,
             "blockedTotal": settings.blocked_total,
@@ -4229,6 +4430,7 @@ impl App {
                 "batterySaver": settings.battery_saver,
                 "accent": settings.accent,
                 "tintFrame": settings.tint_frame,
+                "siteTint": settings.site_tint,
                 "glass": settings.glass,
                 "islandWidth": settings.island_width,
                 "islandRadius": settings.island_radius,
@@ -4254,6 +4456,7 @@ impl App {
                 "tileSize": settings.tile_size,
                 "wallpaperAlways": settings.wallpaper_always,
                 "autoTranslate": settings.auto_translate,
+                "searchSuggestions": settings.search_suggestions,
                 "proxyMode": settings.proxy_mode,
                 "proxyHost": settings.proxy_host,
                 "proxyPort": settings.proxy_port,
@@ -4261,8 +4464,12 @@ impl App {
                 "defaultDownloadDir": default_download_dir(),
                 "wallpaper": settings.wallpaper,
                 "wallpaperDim": settings.wallpaper_dim,
-                "wallpaperUrl": format!("http://rb.localhost/wallpaper?v={}", settings.wallpaper_version),
-                "hasImage": wallpaper_file().is_some(),
+                "wallpaperFit": settings.wallpaper_fit,
+                "wallpaperUrl": wallpaper_url,
+                "hasImage": !wallpapers.is_empty(),
+                "wallpapers": wallpapers,
+                "hasVideo": video_file().is_some(),
+                "videoUrl": format!("http://rb.localhost/wallpaper-video?v={}", settings.wallpaper_version),
             },
             "ubolId": self.ubol_id,
             "isDefault": self.is_default,
@@ -4548,11 +4755,7 @@ impl App {
         }
         let Some(tab) = self.tab(id) else { return };
         let lang = tab.lang.to_ascii_lowercase();
-        let foreign = lang.starts_with("en") || lang.starts_with("de") || lang.starts_with("fr")
-            || lang.starts_with("es") || lang.starts_with("it") || lang.starts_with("pt")
-            || lang.starts_with("tr") || lang.starts_with("pl") || lang.starts_with("nl")
-            || lang.starts_with("ja") || lang.starts_with("ko") || lang.starts_with("zh")
-            || lang.starts_with("uk") || lang.starts_with("sv") || lang.starts_with("cs");
+        let foreign = !lang.is_empty() && !lang.starts_with("ru") && lang != "und";
         if !foreign || tab.translated || tab.url.is_empty() || !tab.url.starts_with("http") {
             return;
         }
@@ -4674,6 +4877,19 @@ impl App {
     fn handle_page(&mut self, id: u32, url: &str, raw: &str) {
         let Ok(message) = serde_json::from_str::<Value>(raw) else { return };
         match message["cmd"].as_str().unwrap_or("") {
+            "site_color" => {
+                let color: Option<[u8; 3]> = message["color"].as_array().and_then(|values| {
+                    if values.len() != 3 { return None; }
+                    let rgb: Option<Vec<u8>> = values.iter().map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok())).collect();
+                    rgb.and_then(|v| v.try_into().ok())
+                });
+                if let Some(tab) = self.tab_mut(id) {
+                    if passwords::origin_of(&tab.url) == passwords::origin_of(url) && tab.site_color != color {
+                        tab.site_color = color;
+                        self.dirty = true;
+                    }
+                }
+            }
             "pw_form" => {
                 // сообщение могло прийти от прошлой страницы этой вкладки
                 let Some(tab) = self.tab_mut(id) else { return };
@@ -5964,6 +6180,55 @@ fn translate_text(text: &str) -> Result<(String, String, String), String> {
     Ok((translated, from, "ru".into()))
 }
 
+const SITE_COLOR_SCRIPT: &str = r#"(() => {
+  if (window.top !== window || window.__rbSiteColor) return;
+  window.__rbSiteColor = true;
+  let last = '';
+  let lastSampleAt = -Infinity;
+  let sampleQueued = false;
+  let sampleTimer = 0;
+  const queueSample = () => {
+    if (sampleQueued) return;
+    sampleQueued = true;
+    requestAnimationFrame(() => {
+      sampleQueued = false;
+      const delay = 250 - (performance.now() - lastSampleAt);
+      if (delay > 0) {
+        if (!sampleTimer) sampleTimer = setTimeout(() => { sampleTimer = 0; queueSample(); }, delay);
+        return;
+      }
+      lastSampleAt = performance.now();
+      sample();
+    });
+  };
+  const sample = () => {
+    const node = document.elementFromPoint(Math.max(0, innerWidth / 2), Math.min(3, innerHeight - 1));
+    let color = '';
+    for (let el = node; el && el !== document.documentElement; el = el.parentElement) {
+      const c = getComputedStyle(el).backgroundColor;
+      const m = c.match(/^rgba?\(([^)]+)\)$/);
+      if (!m) continue;
+      const v = m[1].split(/[ ,/]+/).map(Number);
+      if (v.length >= 3 && (v.length < 4 || v[3] >= .85)) { color = v.slice(0, 3).map(x => Math.max(0, Math.min(255, Math.round(x)))); break; }
+    }
+    if (!color) {
+      const meta = document.querySelector('meta[name="theme-color"]')?.content || '';
+      const m = meta.match(/^#([0-9a-f]{6})$/i);
+      if (m) color = [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16));
+    }
+    const key = JSON.stringify(color);
+    if (key === last) return;
+    last = key;
+    try { window.chrome.webview.postMessage(JSON.stringify({ cmd: 'site_color', color: color || null })); } catch (e) {}
+  };
+  addEventListener('DOMContentLoaded', queueSample, { once: true });
+  addEventListener('load', queueSample);
+  addEventListener('scroll', queueSample, { passive: true });
+  new MutationObserver(queueSample).observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['style', 'class'] });
+  setTimeout(queueSample, 500);
+  setTimeout(queueSample, 1600);
+})();"#;
+
 const SCROLL_SCRIPT: &str = r#"(() => {
   if (window.top !== window || window.__rbScroll) return;
   window.__rbScroll = true;
@@ -6031,10 +6296,15 @@ impl App {
             for key in LOCAL_SETTINGS {
                 fields.remove(key);
             }
-            // своё фото и видео лежат на этом компьютере
-            if self.store.settings.wallpaper == "image" {
+            // Собственные фото и видео лежат на этом компьютере, а не в синхронизации.
+            if self.store.settings.wallpaper == "image"
+                || self.store.settings.wallpaper.starts_with("image:")
+                || self.store.settings.wallpaper == "video"
+                || self.store.settings.wallpaper.starts_with("plugin:")
+            {
                 fields.remove("wallpaper");
             }
+            if self.store.settings.splash.starts_with("plugin:") { fields.remove("splash"); }
         }
         sections.insert("settings".into(), settings);
         sections.insert("bookmarks".into(), json!(self.store.bookmarks));
@@ -6096,7 +6366,7 @@ impl App {
             }
             "bookmarks" => {
                 if let Ok(list) = serde_json::from_value::<Vec<store::Bookmark>>(value) {
-                    self.store.bookmarks = list;
+                    self.store.bookmarks = store::deduplicate_bookmarks(list);
                     self.store.save_bookmarks();
                 }
             }
@@ -6836,11 +7106,58 @@ fn is_hex_color(text: &str) -> bool {
 }
 
 /// Готовые обои; "image" — своё фото.
-const WALLPAPERS: [&str; 5] = [
+const WALLPAPERS: [&str; 6] = [
     "mono", // спокойные
     "waves", "stars", "particles", // живые
-    "image", // своё
+    "image", "video", // свои
 ];
+
+const VIDEO_TYPES: [(&str, &str); 2] = [("mp4", "video/mp4"), ("webm", "video/webm")];
+const VIDEO_CHUNK: u64 = 4 * 1024 * 1024;
+
+/// Своё видео для обоев в папке данных.
+fn video_file() -> Option<(PathBuf, &'static str)> {
+    VIDEO_TYPES.iter().find_map(|(ext, mime)| {
+        let path = data_dir().join(format!("wallpaper-video.{ext}"));
+        path.is_file().then_some((path, *mime))
+    })
+}
+
+/// Возвращает байты запрошенного фрагмента видео (WebView2 использует Range-запросы).
+fn parse_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
+    if len == 0 { return None; }
+    let spec = header?.trim().strip_prefix("bytes=")?;
+    let (start, end) = spec.split_once('-')?;
+    let (start, end) = if start.trim().is_empty() {
+        let suffix = end.trim().parse::<u64>().ok()?;
+        if suffix == 0 { return None; }
+        (len.saturating_sub(suffix), len - 1)
+    } else {
+        let start = start.trim().parse::<u64>().ok()?;
+        if start >= len { return None; }
+        let end = end.trim().parse::<u64>().unwrap_or(len - 1).min(len - 1);
+        if end < start { return None; }
+        (start, end)
+    };
+    Some((start, end.min(start.saturating_add(VIDEO_CHUNK - 1))))
+}
+
+fn serve_video(found: Option<(PathBuf, &'static str)>, range: Option<&str>) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let not_found = || wry::http::Response::builder().status(404).body(Vec::new().into()).unwrap_or_default();
+    let Some((path, mime)) = found else { return not_found() };
+    let Ok(mut file) = std::fs::File::open(path) else { return not_found() };
+    let Ok(len) = file.metadata().map(|m| m.len()) else { return not_found() };
+    if len == 0 { return not_found(); }
+    let (start, end) = parse_range(range, len).unwrap_or((0, (len - 1).min(VIDEO_CHUNK - 1)));
+    let mut bytes = vec![0; (end + 1 - start) as usize];
+    if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut bytes).is_err() { return not_found(); }
+    wry::http::Response::builder().status(206)
+        .header("Content-Type", mime).header("Accept-Ranges", "bytes")
+        .header("Content-Range", format!("bytes {start}-{end}/{len}"))
+        .header("Content-Length", bytes.len().to_string())
+        .body(bytes.into()).unwrap_or_default()
+}
 
 const IMAGE_TYPES: [(&str, &str); 6] = [
     ("jpg", "image/jpeg"),
@@ -6855,12 +7172,50 @@ const IMAGE_TYPES: [(&str, &str); 6] = [
 fn wallpaper_file() -> Option<(PathBuf, &'static str)> {
     IMAGE_TYPES.iter().find_map(|(ext, mime)| {
         let path = data_dir().join(format!("wallpaper.{ext}"));
-        path.exists().then_some((path, *mime))
+        path.is_file().then_some((path, *mime))
     })
 }
 
+/// id фото — только имя, сгенерированное браузером; путь никогда не принимаем от UI.
+fn wallpaper_file_id(id: &str) -> Option<(PathBuf, &'static str)> {
+    if id == "default" { return wallpaper_file(); }
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') { return None; }
+    IMAGE_TYPES.iter().find_map(|(ext, mime)| {
+        let path = data_dir().join(format!("wallpaper-extra-{id}.{ext}"));
+        path.is_file().then_some((path, *mime))
+    })
+}
+
+fn wallpaper_images() -> Vec<(String, String)> {
+    let mut ids = Vec::new();
+    if wallpaper_file().is_some() { ids.push("default".to_string()); }
+    if let Ok(entries) = std::fs::read_dir(data_dir()) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+            let Some(id) = stem.strip_prefix("wallpaper-extra-") else { continue };
+            if wallpaper_file_id(id).is_some() { ids.push(id.to_string()); }
+        }
+    }
+    ids.sort();
+    ids.into_iter().enumerate().map(|(i, id)| {
+        let name = if id == "default" { "Своё фото".to_string() } else { format!("Фото {}", i + 1) };
+        (id, name)
+    }).collect()
+}
+
 /// Отвечает на запросы интерфейса к http://rb.localhost/…
-fn serve_local(path: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+fn serve_local(path: &str, range: Option<&str>) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    if path == "/wallpaper-video" {
+        return serve_video(video_file(), range);
+    }
+    if let Some(id) = path.strip_prefix("/wallpaper/") {
+        let found = wallpaper_file_id(id).and_then(|(file, mime)| std::fs::read(file).ok().map(|bytes| (bytes, mime)));
+        return match found {
+            Some((bytes, mime)) => wry::http::Response::builder().header("Content-Type", mime).header("Cache-Control", "max-age=31536000").body(bytes.into()).unwrap_or_default(),
+            None => wry::http::Response::builder().status(404).body(Vec::new().into()).unwrap_or_default(),
+        };
+    }
     if let Some(icon) = path.strip_prefix("/exticon/").and_then(extension_icon) {
         let mime = match icon.extension().and_then(|e| e.to_str()).unwrap_or("") {
             "svg" => "image/svg+xml",
@@ -6962,6 +7317,21 @@ mod tests {
     use super::*;
 
     const DDG: &str = "https://duckduckgo.com/?q=";
+
+    #[test]
+    fn video_ranges_are_bounded_and_validated() {
+        assert_eq!(parse_range(Some("bytes=0-"), 100), Some((0, 99)));
+        assert_eq!(parse_range(Some("bytes=10-19"), 100), Some((10, 19)));
+        assert_eq!(parse_range(Some("bytes=90-500"), 100), Some((90, 99)));
+        assert_eq!(parse_range(Some("bytes=-10"), 100), Some((90, 99)));
+        assert_eq!(parse_range(Some("bytes=-200"), 100), Some((0, 99)));
+        assert_eq!(parse_range(Some("bytes=-0"), 100), None);
+        assert_eq!(parse_range(Some("bytes=100-"), 100), None);
+        assert_eq!(parse_range(Some("items=0-1"), 100), None);
+        assert_eq!(parse_range(None, 100), None);
+        assert_eq!(parse_range(Some("bytes=5-1"), 100), None);
+        assert_eq!(parse_range(Some("bytes=0-"), VIDEO_CHUNK * 2), Some((0, VIDEO_CHUNK - 1)));
+    }
 
     #[test]
     fn address_gets_https() {
@@ -7085,8 +7455,8 @@ mod tests {
 
     #[test]
     fn local_server_answers_404_for_unknown_paths() {
-        assert_eq!(serve_local("/nothing").status(), 404);
-        assert_eq!(serve_local("/../settings.json").status(), 404);
+        assert_eq!(serve_local("/nothing", None).status(), 404);
+        assert_eq!(serve_local("/../settings.json", None).status(), 404);
     }
 
     #[test]
