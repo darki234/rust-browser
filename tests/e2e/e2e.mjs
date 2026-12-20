@@ -20,12 +20,13 @@ async function targets() {
 
 /** Соединение с целью: интерфейс браузера или страница вкладки. */
 async function connect(pick) {
-  let target;
-  for (let i = 0; i < 50 && !target; i++) {
-    target = (await targets().catch(() => [])).find(pick);
+  let target, seen = [], lastError = '';
+  for (let i = 0; i < 150 && !target; i++) {
+    try { seen = await targets(); lastError = ''; target = seen.find(pick); }
+    catch (error) { lastError = error.message; }
     if (!target) await sleep(200);
   }
-  if (!target) throw new Error('цель не найдена');
+  if (!target) throw new Error(`цель не найдена за 30 с; CDP: ${lastError || JSON.stringify(seen.map(({ type, title, url }) => ({ type, title, url })))}`);
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   let id = 0;
