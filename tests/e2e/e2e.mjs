@@ -249,7 +249,10 @@ await check('меню «⋯» открывается поверх страниц
 
 await check('параметры открываются', async () => {
   await ui.evaluate("openHub('settings')");
-  await waitFor(() => ui.evaluate("el.hub.offsetHeight > 200 && document.querySelectorAll('.card').length >= 1 && document.querySelectorAll('.setcat.on').length === 1"));
+  await waitFor(() => ui.evaluate("el.hub.offsetHeight > 200 && document.querySelectorAll('.card').length >= 1 && document.querySelectorAll('.setcat.on').length === 1")).catch(async (error) => {
+    const state = await ui.evaluate(`JSON.stringify({ layerKind, hubSection, layer: el.layer.className, hubHeight: el.hub.offsetHeight, cards: document.querySelectorAll('.card').length, selectedCategories: document.querySelectorAll('.setcat.on').length, viewport: [innerWidth, innerHeight], hubRect: (() => { const r = el.hub.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })() })`);
+    throw new Error(`${error.message}; состояние интерфейса: ${state}`);
+  });
   await ui.evaluate('closeHub()');
   await waitFor(() => ui.evaluate('window.__rbShape < 200'), 3000);
 });
