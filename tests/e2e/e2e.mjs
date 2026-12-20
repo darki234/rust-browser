@@ -190,14 +190,14 @@ await check('ссылка открывается одним щелчком', asy
 await check('выделенный текст — кнопки «Перевести», «Копировать», «Искать в интернете»', async () => {
   const page = await connect((t) => t.url === FIXTURE);
   try {
-    const selected = await page.evaluate("(() => { const p = document.querySelector('main p') || document.querySelector('p'); const node = p.firstChild; const r = document.createRange(); r.setStart(node, 0); r.setEnd(node, Math.min(32, node.length)); const selection = getSelection(); selection.removeAllRanges(); selection.addRange(r); return selection.toString(); })()");
+    await page.evaluate("(() => { const attach = Element.prototype.attachShadow; window.__e2eShadow = null; Element.prototype.attachShadow = function(options) { const root = attach.call(this, options); if (this.localName === 'rb-translate') window.__e2eShadow = root; return root; }; })()");
+    const selected = await page.evaluate("(() => { const p = document.querySelector('main p') || document.querySelector('p'); const node = p.firstChild; const r = document.createRange(); r.setStart(node, 0); r.setEnd(node, Math.min(32, node.length)); const selection = getSelection(); selection.removeAllRanges(); selection.addRange(r); const text = selection.toString(); window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); return text; })()");
     if (!selected) throw new Error('не удалось выделить текст в странице');
-    await page.evaluate("window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))");
     await waitFor(() => page.evaluate("!!document.querySelector('rb-translate')")).catch(async (error) => {
       const state = await page.evaluate("({url:location.href,selected:getSelection()?.toString().length,bridge:typeof window.__rbTranslateText,ready:document.readyState})");
       throw new Error(`${error.message}; состояние страницы: ${JSON.stringify(state)}`);
     });
-    const buttons = await page.evaluate("[...document.querySelector('rb-translate').shadowRoot.querySelectorAll('.b button')].map((b) => b.className)");
+    const buttons = await page.evaluate("[...window.__e2eShadow.querySelectorAll('.b button')].map((b) => b.className)");
     if (!buttons.includes('tr') || !buttons.includes('co') || !buttons.includes('se')) throw new Error('нет кнопок: ' + buttons.join(','));
     // «Искать в интернете» открывает новую вкладку с поисковиком из настроек
     await page.evaluate("document.querySelector('rb-translate').shadowRoot.querySelector('.se').click()");
