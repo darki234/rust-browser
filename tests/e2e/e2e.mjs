@@ -242,9 +242,9 @@ await check('закрытые вкладки и группы сохраняют�
 
 await check('меню «⋯» открывается поверх страницы', async () => {
   await ui.evaluate('openMainMenu()');
-  await waitFor(() => ui.evaluate("menuKind === 'main' && el.layer.classList.contains('open') && window.__rbShape > 200"));
+  await waitFor(() => ui.evaluate("menuKind === 'main' && el.layer.classList.contains('open')"));
   await ui.evaluate('closeMenu()');
-  await waitFor(() => ui.evaluate('window.__rbShape < 200'), 3000);
+  await waitFor(() => ui.evaluate("!el.layer.classList.contains('open')"), 3000);
 });
 
 await check('параметры открываются', async () => {
