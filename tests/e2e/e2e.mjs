@@ -408,6 +408,8 @@ await check('остров и свои кнопки на панели', async () 
 
 await check('разделённый экран и группы вкладок', async () => {
   await waitFor(() => ui.evaluate('S.tabs.length === 1')).catch((e) => { throw new Error('шаг 1: ' + e.message); });
+  await ui.evaluate(`if (activeTab()?.start) send('navigate', { text: ${JSON.stringify(FIXTURE)} })`);
+  await waitFor(() => ui.evaluate(`activeTab()?.url === ${JSON.stringify(FIXTURE)} && !activeTab().loading`)).catch((e) => { throw new Error('шаг 1b: ' + e.message); });
   const first = await ui.evaluate('S.active');
   await ui.evaluate(`send('open', { url: ${JSON.stringify(FIXTURE + '#b')}, newTab: true })`);
   await waitFor(async () => (await targets()).some((t) => t.url === FIXTURE + '#b')).catch((e) => { throw new Error('шаг 2: ' + e.message); });
