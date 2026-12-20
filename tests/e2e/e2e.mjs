@@ -254,7 +254,10 @@ await check('параметры открываются', async () => {
     throw new Error(`${error.message}; состояние интерфейса: ${state}`);
   });
   await ui.evaluate('closeHub()');
-  await waitFor(() => ui.evaluate('window.__rbShape < 200'), 3000);
+  await waitFor(() => ui.evaluate('window.__rbShape < 200'), 3000).catch(async (error) => {
+    const state = await ui.evaluate(`JSON.stringify({ shape: window.__rbShape, layerKind, hubSection, layer: el.layer.className, body: document.body.className, viewport: [innerWidth, innerHeight] })`);
+    throw new Error(`закрытие параметров: ${error.message}; состояние интерфейса: ${state}`);
+  });
 });
 
 await check('поиск по странице находит текст', async () => {
