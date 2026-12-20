@@ -54,11 +54,10 @@ $code = 1
 $browser = $null
 try {
     $browser = Start-Process $exe -PassThru
-    # окно — за пределы экрана и без активации: проверки не мешают работать
+    # WebView2 нужен видимый экран для стабильной отрисовки; показываем окно без активации.
     $hwnd = [IntPtr]::Zero
     for ($i = 0; $i -lt 50 -and $hwnd -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 100; $hwnd = [E2EWin]::Find([uint32]$browser.Id) }
     [void][E2EWin]::ShowWindow($hwnd, 4)
-    [void][E2EWin]::SetWindowPos($hwnd, [IntPtr]1, -6000, 100, 1400, 900, 0x0010)
 
     $fixture = ([Uri](Resolve-Path "$here\fixture\index.html").Path).AbsoluteUri
     node "$here\e2e.mjs" $Port $fixture $exe
