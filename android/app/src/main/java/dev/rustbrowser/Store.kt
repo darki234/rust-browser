@@ -27,6 +27,82 @@ val ENGINES = listOf(
     Triple("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
 )
 
+data class SearchShortcut(
+    val name: String,
+    val keywords: List<String>,
+    val homeUrl: String,
+    val searchUrl: String = "",
+    val enabled: Boolean = true,
+)
+
+private fun shortcut(name: String, words: String, home: String, search: String = "") =
+    SearchShortcut(name, words.split(',').map(String::trim).filter(String::isNotEmpty), home, search)
+
+fun defaultSearchShortcuts() = listOf(
+    shortcut("ВКонтакте", "вк, вконтакте, vk, vkontakte", "https://vk.com/", "https://vk.com/search?c[q]={query}"),
+    shortcut("YouTube", "ютуб, ютубе, ютюб, youtube, youtube.com", "https://www.youtube.com/", "https://www.youtube.com/results?search_query={query}"),
+    shortcut("Google", "гугл, google", "https://www.google.com/", "https://www.google.com/search?q={query}"),
+    shortcut("Яндекс", "яндекс, yandex", "https://yandex.ru/", "https://yandex.ru/search/?text={query}"),
+    shortcut("DuckDuckGo", "duckduckgo, дакдакго", "https://duckduckgo.com/", "https://duckduckgo.com/?q={query}"),
+    shortcut("Википедия", "википедия, вики, wikipedia, wiki", "https://ru.wikipedia.org/", "https://ru.wikipedia.org/w/index.php?search={query}"),
+    shortcut("GitHub", "github, github.com, гитхаб", "https://github.com/", "https://github.com/search?q={query}"),
+    shortcut("Google Карты", "google maps, гугл карты, карты, карта, maps", "https://maps.google.com/", "https://www.google.com/maps/search/?api=1&query={query}"),
+    shortcut("Яндекс Карты", "яндекс карты, yandex maps", "https://yandex.ru/maps/", "https://yandex.ru/maps/?text={query}"),
+    shortcut("Twitch", "твич, twitch", "https://www.twitch.tv/", "https://www.twitch.tv/search?term={query}"),
+    shortcut("Reddit", "реддит, reddit", "https://www.reddit.com/", "https://www.reddit.com/search/?q={query}"),
+    shortcut("X / Twitter", "твиттер, twitter", "https://x.com/", "https://x.com/search?q={query}"),
+    shortcut("Instagram", "инстаграм, инста, instagram, insta", "https://www.instagram.com/"),
+    shortcut("TikTok", "тикток, tiktok", "https://www.tiktok.com/", "https://www.tiktok.com/search?q={query}"),
+    shortcut("Telegram", "телеграм, телега, telegram, tg", "https://web.telegram.org/"),
+    shortcut("Facebook", "фейсбук, facebook, fb", "https://www.facebook.com/", "https://www.facebook.com/search/top?q={query}"),
+    shortcut("LinkedIn", "linkedin, линкедин", "https://www.linkedin.com/", "https://www.linkedin.com/search/results/all/?keywords={query}"),
+    shortcut("Pinterest", "pinterest, пинтерест", "https://www.pinterest.com/", "https://www.pinterest.com/search/pins/?q={query}"),
+    shortcut("Amazon", "amazon, амазон", "https://www.amazon.com/", "https://www.amazon.com/s?k={query}"),
+    shortcut("Ozon", "ozon, озон", "https://www.ozon.ru/", "https://www.ozon.ru/search/?text={query}"),
+    shortcut("Wildberries", "wildberries, вайлдберриз, wb", "https://www.wildberries.ru/", "https://www.wildberries.ru/catalog/0/search.aspx?search={query}"),
+    shortcut("Avito", "авито, avito", "https://www.avito.ru/", "https://www.avito.ru/all?q={query}"),
+    shortcut("AliExpress", "aliexpress, алиэкспресс", "https://www.aliexpress.com/", "https://www.aliexpress.com/wholesale?SearchText={query}"),
+    shortcut("Steam", "steam, стим", "https://store.steampowered.com/", "https://store.steampowered.com/search/?term={query}"),
+    shortcut("Spotify", "spotify, спотифай", "https://open.spotify.com/", "https://open.spotify.com/search/{query}"),
+    shortcut("Netflix", "netflix, нетфликс", "https://www.netflix.com/"),
+    shortcut("Rutube", "rutube, рутуб", "https://rutube.ru/", "https://rutube.ru/search/?query={query}"),
+    shortcut("Gmail", "gmail, джимейл", "https://mail.google.com/"),
+    shortcut("Microsoft Bing", "bing, бинг", "https://www.bing.com/", "https://www.bing.com/search?q={query}"),
+)
+
+private data class SearchMatch(val shortcut: SearchShortcut, val start: Int, val length: Int)
+
+private fun validSearchShortcut(s: SearchShortcut): Boolean =
+    s.name.isNotBlank() && s.name.length <= 50 && s.keywords.size <= 12 && s.keywords.any { it.isNotBlank() } &&
+        listOf(s.homeUrl, s.searchUrl).all { it.isEmpty() || (it.startsWith("https://") || it.startsWith("http://")) && it.length <= 2048 && it.none { c -> c.isWhitespace() } } &&
+        s.homeUrl.isNotEmpty() && "{query}" !in s.homeUrl && (s.searchUrl.isEmpty() || "{query}" in s.searchUrl)
+
+private fun sanitizeSearchShortcuts(list: List<SearchShortcut>) = list.take(60).map { s ->
+    s.copy(name = s.name.trim().take(50), keywords = s.keywords.map { it.trim().take(60) }.filter { it.isNotEmpty() }.take(12))
+}.filter(::validSearchShortcut)
+
+private fun smartSearchUrl(input: String, shortcuts: List<SearchShortcut>): String? {
+    val words = input.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val normalized = words.map { it.trim { c -> !c.isLetterOrDigit() }.lowercase(java.util.Locale.ROOT) }
+    var best: SearchMatch? = null
+    for (shortcut in shortcuts.filter { it.enabled && validSearchShortcut(it) }) {
+        for (keyword in shortcut.keywords) {
+            val alias = keyword.trim().split(Regex("\\s+")).map { it.trim { c -> !c.isLetterOrDigit() }.lowercase(java.util.Locale.ROOT) }.filter(String::isNotEmpty)
+            val count = alias.size
+            if (count == 0 || count > words.size) continue
+            for (start in 0..(words.size - count)) {
+                if (normalized.subList(start, start + count) != alias) continue
+                val old = best
+                if (old == null || count > old.length || count == old.length && start < old.start) best = SearchMatch(shortcut, start, count)
+            }
+        }
+    }
+    val match = best ?: return null
+    val query = (words.take(match.start) + words.drop(match.start + match.length)).joinToString(" ")
+    if (query.isBlank() || match.shortcut.searchUrl.isEmpty()) return match.shortcut.homeUrl
+    return match.shortcut.searchUrl.replace("{query}", java.net.URLEncoder.encode(query, "UTF-8"))
+}
+
 /**
  * Настройки, закладки, история и сеанс — JSON-файлы в папке приложения.
  * Пишутся в отдельном потоке: интерфейс никогда не ждёт диска.
@@ -37,8 +113,15 @@ class Store(private val dir: File) {
     // ---------- настройки (Compose следит за ними и перерисовывает экран) ----------
     var theme by mutableStateOf("auto")          // auto | light | dark | amoled
     var engine by mutableStateOf("google")
+    var searchShortcuts by mutableStateOf(defaultSearchShortcuts())
     var adblock by mutableStateOf(true)
     var darkSites by mutableStateOf(true)        // тёмная тема для сайтов силами движка
+    /** Автоматический обмен при возвращении в приложение и поиск компьютера в локальной сети. */
+    var autoSync by mutableStateOf(true)
+    var syncBookmarks by mutableStateOf(true)
+    var syncHistory by mutableStateOf(true)
+    var syncPasswords by mutableStateOf(true)
+    var syncSentTabs by mutableStateOf(true)
     var accent by mutableStateOf(0)
     var blockedTotal by mutableStateOf(0L)
     /** Когда историю очистили (секунды Unix) — как history_cleared у компьютера: старое не вернётся из облака. */
@@ -55,8 +138,25 @@ class Store(private val dir: File) {
         read("settings.json")?.let { s ->
             theme = s.optString("theme", theme)
             engine = s.optString("engine", engine).let { if (it == "bing") ENGINES.first().first else it }
+            s.optJSONArray("searchShortcuts")?.let { array ->
+                searchShortcuts = (0 until array.length()).mapNotNull { i ->
+                    array.optJSONObject(i)?.let { item ->
+                        val words = item.optJSONArray("keywords") ?: JSONArray()
+                        SearchShortcut(
+                            item.optString("name"),
+                            (0 until words.length()).map { words.optString(it) },
+                            item.optString("homeUrl"), item.optString("searchUrl"), item.optBoolean("enabled", true),
+                        )
+                    }
+                }.take(60).filter(::validSearchShortcut)
+            }
             adblock = s.optBoolean("adblock", adblock)
             darkSites = s.optBoolean("darkSites", darkSites)
+            autoSync = s.optBoolean("autoSync", autoSync)
+            syncBookmarks = s.optBoolean("syncBookmarks", syncBookmarks)
+            syncHistory = s.optBoolean("syncHistory", syncHistory)
+            syncPasswords = s.optBoolean("syncPasswords", syncPasswords)
+            syncSentTabs = s.optBoolean("syncSentTabs", syncSentTabs)
             accent = s.optInt("accent", accent)
             blockedTotal = s.optLong("blockedTotal", 0)
             historyCleared = s.optLong("historyCleared", 0)
@@ -73,14 +173,27 @@ class Store(private val dir: File) {
     }
 
     fun searchUrl(query: String): String {
+        smartSearchUrl(query, searchShortcuts)?.let { return it }
         val base = ENGINES.firstOrNull { it.first == engine }?.third ?: ENGINES[0].third
         return base + java.net.URLEncoder.encode(query, "UTF-8")
+    }
+
+    fun saveSearchShortcuts(list: List<SearchShortcut>) {
+        searchShortcuts = sanitizeSearchShortcuts(list)
+        saveSettings()
     }
 
     fun saveSettings() {
         val json = JSONObject()
             .put("theme", theme).put("engine", engine).put("adblock", adblock)
-            .put("darkSites", darkSites).put("accent", accent).put("blockedTotal", blockedTotal)
+            .put("darkSites", darkSites).put("autoSync", autoSync)
+            .put("syncBookmarks", syncBookmarks).put("syncHistory", syncHistory)
+            .put("syncPasswords", syncPasswords).put("syncSentTabs", syncSentTabs)
+            .put("searchShortcuts", JSONArray().apply { searchShortcuts.forEach { shortcut ->
+                put(JSONObject().put("name", shortcut.name).put("keywords", JSONArray(shortcut.keywords))
+                    .put("homeUrl", shortcut.homeUrl).put("searchUrl", shortcut.searchUrl).put("enabled", shortcut.enabled))
+            } })
+            .put("accent", accent).put("blockedTotal", blockedTotal)
             .put("historyCleared", historyCleared)
         write("settings.json", json.toString())
     }

@@ -21,7 +21,7 @@ mod system;
 mod zapret;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -54,6 +54,8 @@ const DEFAULT_CHROME: f64 = 86.0;
 /// Минимальный промежуток между обновлениями интерфейса. На страницах с рекламой
 /// блокировщик срабатывает сотни раз в секунду — перерисовывать панель на каждый раз незачем.
 const PUSH_INTERVAL: Duration = Duration::from_millis(40);
+/// Счётчики меняются часто; достаточно точечно обновлять их десять раз в секунду.
+const UI_COUNTER_INTERVAL: Duration = Duration::from_millis(100);
 /// Как часто проверять, не пора ли усыпить фоновые вкладки.
 const SLEEP_CHECK: Duration = Duration::from_secs(30);
 
@@ -532,6 +534,11 @@ struct App {
     dirty: bool,
     /// Когда интерфейс обновляли последний раз: чаще 25 раз в секунду не нужно.
     last_push: Instant,
+    /// Прогресс загрузок можно публиковать реже — 10 кадров/с достаточно для плавной полосы.
+    last_download_push: Instant,
+    /// Блокировщик считает каждый запрос локально; в интерфейс отправляем пачку счётчиков.
+    last_blocked_push: Instant,
+    blocked_pending: HashSet<u32>,
     /// Последние отправленные редко меняющиеся части состояния (закладки, загрузки…):
     /// без изменений их не пересылаем и интерфейс их не перерисовывает.
     sent: std::collections::HashMap<&'static str, Value>,
@@ -775,6 +782,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         maximized: false,
         dirty: true,
         last_push: Instant::now(),
+        last_download_push: Instant::now(),
+        last_blocked_push: Instant::now(),
+        blocked_pending: HashSet::new(),
         sent: Default::default(),
         history_dirty: false,
         session_dirty: false,
@@ -806,7 +816,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     // Адреса из командной строки (например, ссылка, открытая этим браузером) — новыми вкладками.
     for url in urls {
-        let url = to_url(&url, search_url(&app.store.settings.search));
+        let url = to_url_with_shortcuts(&url, search_url(&app.store.settings.search), &app.store.settings.search_shortcuts);
         app.new_tab(Some(url));
     }
     app.extensions = app.store.read_named("extensions.json");
@@ -880,6 +890,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if app.overlay_pending {
             // проснуться вовремя, чтобы открыть меню и без снимка
             *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(100));
+        }
+        if !app.blocked_pending.is_empty() {
+            let due = app.last_blocked_push + UI_COUNTER_INTERVAL;
+            if due > Instant::now() {
+                match control_flow {
+                    ControlFlow::WaitUntil(current) => *current = (*current).min(due),
+                    _ => *control_flow = ControlFlow::WaitUntil(due),
+                }
+            }
         }
 
         if app.quit {
@@ -2126,7 +2145,7 @@ impl App {
                     tab.blocked += 1;
                 }
                 self.store.settings.blocked_total += 1;
-                self.dirty = true;
+                self.blocked_pending.insert(id);
             }
             UserEvent::Hotkey(hotkey) => self.handle_hotkey(hotkey),
             UserEvent::Download(event) => self.handle_download(event),
@@ -2379,7 +2398,7 @@ impl App {
                     return;
                 }
                 for url in urls {
-                    let url = to_url(&url, search_url(&self.store.settings.search));
+                    let url = to_url_with_shortcuts(&url, search_url(&self.store.settings.search), &self.store.settings.search_shortcuts);
                     self.new_tab(Some(url));
                 }
                 self.window.set_minimized(false);
@@ -2540,7 +2559,7 @@ impl App {
         if text.is_empty() {
             return;
         }
-        let url = to_url(&text, search_url(&self.store.settings.search));
+        let url = to_url_with_shortcuts(&text, search_url(&self.store.settings.search), &self.store.settings.search_shortcuts);
         if self.active_tab().is_some() {
             self.navigate(self.active, &url);
         }
@@ -2688,11 +2707,21 @@ impl App {
                 // Не ждём следующего полного снимка состояния интерфейса: короткая загрузка
                 // может успеть завершиться до синхронизации и тогда потеряется анимация старта.
                 let _ = self.ui.evaluate_script("window.ui?.downloadStarted?.()");
+                self.dirty = true;
             }
             DownloadEvent::Progress { id, received, total } => {
                 if let Some(download) = self.downloads.iter_mut().find(|d| d.id == id) {
+                    let changed = download.received != received || download.total != total;
                     download.received = received;
                     download.total = total;
+                    // Progress is a hot path: bypass the full browser-state snapshot and only
+                    // update the download UI, at most ten times per second.
+                    if changed && self.last_download_push.elapsed() >= UI_COUNTER_INTERVAL {
+                        self.last_download_push = Instant::now();
+                        let _ = self.ui.evaluate_script(&format!(
+                            "window.ui?.downloadProgress?.({id}, {received}, {total})"
+                        ));
+                    }
                 }
             }
             DownloadEvent::State { id, state, received } => {
@@ -2706,9 +2735,9 @@ impl App {
                 if matches!(state, "done" | "canceled" | "failed") {
                     self.save_downloads();
                 }
+                self.dirty = true;
             }
         }
-        self.dirty = true;
     }
 
     /// Список загрузок переживает перезапуск; незаконченные считаются прерванными.
@@ -2804,6 +2833,10 @@ impl App {
                         settings.search = id.to_string();
                     }
                 }
+            }
+            "search_shortcuts" => {
+                let Ok(list) = serde_json::from_value::<Vec<store::SearchShortcut>>(value.clone()) else { return };
+                settings.search_shortcuts = store::validate_search_shortcuts(list);
             }
             "adblock" => {
                 settings.adblock = value.as_bool().unwrap_or(settings.adblock);
@@ -3342,7 +3375,7 @@ impl App {
             "navigate" => {
                 let input = text("text");
                 if !input.trim().is_empty() {
-                    let url = to_url(&input, search_url(&self.store.settings.search));
+                    let url = to_url_with_shortcuts(&input, search_url(&self.store.settings.search), &self.store.settings.search_shortcuts);
                     self.navigate(self.active, &url);
                 }
             }
@@ -3872,7 +3905,7 @@ impl App {
             // плитки стартовой: правка, добавление, порядок
             "bookmark_edit" => {
                 let (old, title) = (text("old"), text("title").trim().chars().take(120).collect::<String>());
-                let url = to_url(&text("url"), search_url(&self.store.settings.search));
+                let url = to_url_with_shortcuts(&text("url"), search_url(&self.store.settings.search), &self.store.settings.search_shortcuts);
                 if !url.starts_with("http") {
                     return;
                 }
@@ -4274,6 +4307,14 @@ impl App {
     /// Вызывается после каждой пачки событий: передаёт накопленные изменения,
     /// сохраняет данные и усыпляет давно скрытые вкладки.
     fn flush(&mut self) {
+        if !self.blocked_pending.is_empty() && self.last_blocked_push.elapsed() >= UI_COUNTER_INTERVAL {
+            self.last_blocked_push = Instant::now();
+            let ids = std::mem::take(&mut self.blocked_pending);
+            let counts: Vec<(u32, u32)> = ids.into_iter().filter_map(|id| self.tab(id).map(|tab| (id, tab.blocked))).collect();
+            let counts = serde_json::to_string(&counts).unwrap_or_else(|_| "[]".into());
+            let total = self.store.settings.blocked_total;
+            let _ = self.ui.evaluate_script(&format!("window.ui?.blockedProgress?.({counts}, {total})"));
+        }
         if self.dirty && self.last_push.elapsed() >= PUSH_INTERVAL {
             self.push_state();
         }
@@ -4499,6 +4540,7 @@ impl App {
             "blockedTotal": settings.blocked_total,
             "engines": engines,
             "search": search,
+            "searchShortcuts": settings.search_shortcuts,
             "settings": {
                 "theme": settings.theme,
                 "restoreSession": settings.restore_session,
@@ -4595,7 +4637,7 @@ impl App {
         });
         let mut state = state;
         if let Value::Object(fields) = &mut state {
-            for key in ["bookmarks", "widgets", "downloads", "engines", "settings", "logins", "pwNever", "extensions", "extBrowsers", "autofill", "zapret", "closedTabs"] {
+            for key in ["bookmarks", "widgets", "downloads", "engines", "settings", "searchShortcuts", "logins", "pwNever", "extensions", "extBrowsers", "autofill", "zapret", "closedTabs"] {
                 let unchanged = fields.get(key).is_some_and(|value| self.sent.get(key) == Some(value));
                 if unchanged {
                     fields.remove(key); // не менялось — интерфейс оставит прежнее
@@ -7334,13 +7376,52 @@ fn serve_local(path: &str, range: Option<&str>) -> wry::http::Response<std::borr
     }
 }
 
-/// Превращает ввод из адресной строки в URL: адрес открываем, остальное ищем.
+/// Подбирает самый длинный совпавший пользовательский маркер. Остальные слова остаются
+/// поисковым запросом: «ютуб братишкин канал» ищет на YouTube именно канал Братишкина.
+fn smart_search_url(input: &str, shortcuts: &[store::SearchShortcut]) -> Option<String> {
+    let words: Vec<&str> = input.split_whitespace().collect();
+    let normalized: Vec<String> = words.iter().map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).collect();
+    let mut best: Option<(&store::SearchShortcut, usize, usize)> = None;
+    for shortcut in shortcuts.iter().filter(|shortcut| shortcut.enabled) {
+        for keyword in &shortcut.keywords {
+            let alias: Vec<String> = keyword.split_whitespace()
+                .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+                .collect();
+            let count = alias.len();
+            if count == 0 || count > words.len() { continue; }
+            for start in 0..=words.len() - count {
+                if normalized[start..start + count] != alias { continue; }
+                let better = match best {
+                    None => true,
+                    Some((_, old_start, old_count)) => count > old_count || (count == old_count && start < old_start),
+                };
+                if better { best = Some((shortcut, start, count)); }
+            }
+        }
+    }
+    let (shortcut, start, count) = best?;
+    let query = words.iter().take(start).chain(words.iter().skip(start + count)).copied().collect::<Vec<_>>().join(" ");
+    if query.is_empty() || shortcut.search_url.is_empty() {
+        Some(shortcut.home_url.clone())
+    } else {
+        Some(shortcut.search_url.replace("{query}", &percent_encode(&query)))
+    }
+}
+
+/// Совместимость в тестах и внутренних вызовах: используются стандартные фильтры.
 fn to_url(input: &str, search: &str) -> String {
+    to_url_with_shortcuts(input, search, &store::default_search_shortcuts())
+}
+
+/// Превращает ввод из адресной строки в URL: адрес открываем, остальное ищем.
+fn to_url_with_shortcuts(input: &str, search: &str, shortcuts: &[store::SearchShortcut]) -> String {
     let input = input.trim();
     if input.contains("://") || input.starts_with("about:") {
         input.to_string()
     } else if !input.contains(' ') && (input.contains('.') || input.starts_with("localhost")) {
         format!("https://{input}")
+    } else if let Some(url) = smart_search_url(input, shortcuts) {
+        url
     } else {
         format!("{search}{}", percent_encode(input))
     }
@@ -7447,6 +7528,48 @@ mod tests {
     fn text_becomes_search() {
         assert_eq!(to_url("rust lang", DDG), "https://duckduckgo.com/?q=rust%20lang");
         assert_eq!(to_url("кот", DDG), "https://duckduckgo.com/?q=%D0%BA%D0%BE%D1%82");
+    }
+
+    #[test]
+    fn custom_search_shortcuts_open_home_or_fill_query_template() {
+        let shortcut = store::SearchShortcut {
+            name: "ВКонтакте".into(),
+            keywords: vec!["vk".into(), "вк".into()],
+            home_url: "https://vk.com/".into(),
+            search_url: "https://vk.com/search?q={query}".into(),
+            enabled: true,
+        };
+        assert_eq!(to_url_with_shortcuts("вк", DDG, std::slice::from_ref(&shortcut)), "https://vk.com/");
+        assert_eq!(
+            to_url_with_shortcuts("вк новости", DDG, std::slice::from_ref(&shortcut)),
+            format!("https://vk.com/search?q={}", percent_encode("новости"))
+        );
+        let mut disabled = shortcut;
+        disabled.enabled = false;
+        assert_eq!(to_url_with_shortcuts("вк", DDG, &[disabled]), format!("{DDG}{}", percent_encode("вк")));
+    }
+
+    #[test]
+    fn service_keyword_routes_query_to_that_service_in_either_order() {
+        let youtube = format!("https://www.youtube.com/results?search_query={}", percent_encode("братишкин"));
+        assert_eq!(to_url("братишкин ютуб", DDG), youtube);
+        assert_eq!(to_url("YouTube братишкин", DDG), youtube);
+        assert_eq!(to_url("канал YouTube братишкин", DDG), format!("https://www.youtube.com/results?search_query={}", percent_encode("канал братишкин")));
+        assert_eq!(
+            to_url("братишкин ютуб канал", DDG),
+            format!("https://www.youtube.com/results?search_query={}", percent_encode("братишкин канал"))
+        );
+        assert_eq!(to_url("ютуб", DDG), "https://www.youtube.com/");
+        assert_eq!(
+            to_url("википедия кот", DDG),
+            format!("https://ru.wikipedia.org/w/index.php?search={}", percent_encode("кот"))
+        );
+        assert_eq!(
+            to_url("rust github", DDG),
+            format!("https://github.com/search?q={}", percent_encode("rust"))
+        );
+        // Обычные запросы, в которых нет ключевого сервиса, идут в выбранный поисковик.
+        assert_eq!(to_url("братишкин канал", DDG), format!("{DDG}{}", percent_encode("братишкин канал")));
     }
 
     #[test]

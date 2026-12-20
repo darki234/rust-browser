@@ -931,6 +931,27 @@ function applySiteTint(tab) {
   }
 }
 
+function renderBlockedState(tab, switched = false) {
+  el.shield.classList.toggle('off', !S.adblock);
+  el.shield.title = S.adblock
+    ? `Блокировка рекламы включена — на этой странице: ${tab.blocked}. Нажмите, чтобы выключить`
+    : 'Блокировка рекламы выключена. Нажмите, чтобы включить';
+  const count = S.adblock ? tab.blocked : 0;
+  el.badge.textContent = count > 99 ? '99+' : count;
+  el.badge.classList.toggle('show', count > 0);
+  if (count > lastBlocked && !switched) replay(el.badge, 'bump');
+  lastBlocked = count;
+}
+
+function blockedProgress(counts, total) {
+  const byId = new Map(counts);
+  for (const tab of S.tabs) if (byId.has(tab.id)) tab.blocked = byId.get(tab.id);
+  S.blockedTotal = total;
+  const tab = activeTab();
+  if (tab) renderBlockedState(tab);
+  if (hubSection === 'settings') renderHubList(false);
+}
+
 function renderToolbar() {
   const tab = activeTab();
   if (!tab) return;
@@ -989,15 +1010,7 @@ function renderToolbar() {
   if (S.bookmarked && !lastBookmarked && !switched) replay(el.star, 'pop');
   lastBookmarked = S.bookmarked;
 
-  el.shield.classList.toggle('off', !S.adblock);
-  el.shield.title = S.adblock
-    ? `Блокировка рекламы включена — на этой странице: ${tab.blocked}. Нажмите, чтобы выключить`
-    : 'Блокировка рекламы выключена. Нажмите, чтобы включить';
-  const count = S.adblock ? tab.blocked : 0;
-  el.badge.textContent = count > 99 ? '99+' : count;
-  el.badge.classList.toggle('show', count > 0);
-  if (count > lastBlocked && !switched) replay(el.badge, 'bump');
-  lastBlocked = count;
+  renderBlockedState(tab, switched);
 
   if (switched && finding) closeFind(false);
   renderDownloadRing();
@@ -1122,6 +1135,15 @@ function animateDownloadStart() {
   replay(el.downloads, 'bounce');
   clearTimeout(dlAnimTimer);
   dlAnimTimer = setTimeout(() => el.downloads.classList.remove('bounce'), 1300);
+}
+
+function downloadProgress(id, received, total) {
+  const download = S.downloads.find((item) => item.id === id);
+  if (!download) return;
+  download.received = received;
+  download.total = total;
+  renderDownloadRing();
+  if (hubSection === 'downloads') renderHubList(false);
 }
 
 function renderDownloadRing() {
@@ -1434,6 +1456,7 @@ function renderEngines() {
   engineKey = key;
   $('#enginename').textContent = engineName();
   el.startq.placeholder = `Искать в ${engineName()} или ввести адрес`;
+  el.startq.title = 'Добавьте в начало или конец запроса YouTube, Википедия, GitHub или «карты», чтобы искать в этом сервисе.';
   engineMenu.replaceChildren(...S.engines.map((engine, index) =>
     h('div', {
       class: 'item', style: `--i:${index}`,
@@ -3146,6 +3169,70 @@ function defaultBrowserSetting() {
 let settingsCat = 'general';
 let settingsFocus = null;
 
+function searchFiltersCard() {
+  const list = h('div', { class: 'search-filter-list' });
+  const heading = h('h2', {}, `Фильтры поиска · ${(S.searchShortcuts || []).length}`);
+  const name = h('input', { class: 'field', placeholder: 'Например: ВКонтакте', maxlength: 50 });
+  const keywords = h('input', { class: 'field', placeholder: 'вк, vk, в контакте' });
+  const home = h('input', { class: 'field', placeholder: 'https://vk.com/' });
+  const search = h('input', { class: 'field', placeholder: 'https://vk.com/search?q={query}' });
+
+  const save = (items) => {
+    S.searchShortcuts = items;
+    heading.textContent = `Фильтры поиска · ${items.length}`;
+    send('set', { key: 'search_shortcuts', value: items });
+    renderList();
+  };
+  const renderList = () => {
+    list.replaceChildren(...(S.searchShortcuts || []).map((filter, index) => {
+      const details = h('details', { class: 'search-filter' });
+      const enabled = h('input', { type: 'checkbox', checked: filter.enabled ? 'checked' : null });
+      const filterName = h('input', { class: 'field', value: filter.name, maxlength: 50 });
+      const filterKeywords = h('input', { class: 'field', value: filter.keywords.join(', ') });
+      const filterHome = h('input', { class: 'field', value: filter.home_url });
+      const filterSearch = h('input', { class: 'field', value: filter.search_url || '', placeholder: 'необязательно; используйте {query}' });
+      const commit = () => {
+        const next = [...(S.searchShortcuts || [])];
+        next[index] = {
+          name: filterName.value.trim(),
+          keywords: filterKeywords.value.split(',').map((word) => word.trim()).filter(Boolean),
+          home_url: filterHome.value.trim(),
+          search_url: filterSearch.value.trim(),
+          enabled: enabled.checked,
+        };
+        save(next);
+      };
+      const remove = h('button', { class: 'text-btn outline', onclick: () => save((S.searchShortcuts || []).filter((_, i) => i !== index)) }, 'Удалить фильтр');
+      const saveButton = h('button', { class: 'text-btn primary', onclick: commit }, 'Сохранить');
+      details.append(
+        h('summary', {}, `${filter.enabled ? '' : '⏸ '}${filter.name} · ${filter.keywords.join(', ')}`),
+        h('div', { class: 'search-filter-fields' },
+          h('label', {}, 'Название', filterName),
+          h('label', {}, 'Ключевые слова через запятую', filterKeywords),
+          h('label', {}, 'Открывать без запроса', filterHome),
+          h('label', {}, 'Шаблон поиска · {query} заменится запросом', filterSearch),
+          h('label', { class: 'search-filter-enabled' }, enabled, 'Фильтр включён'),
+          h('div', { class: 'controls' }, saveButton, remove)));
+      return details;
+    }));
+  };
+
+  const add = h('button', { class: 'text-btn primary', onclick: () => {
+    const next = [...(S.searchShortcuts || []), {
+      name: name.value.trim() || 'Мой фильтр',
+      keywords: keywords.value.split(',').map((word) => word.trim()).filter(Boolean),
+      home_url: home.value.trim(), search_url: search.value.trim(), enabled: true,
+    }];
+    save(next);
+    name.value = ''; keywords.value = ''; home.value = ''; search.value = '';
+  } }, 'Добавить фильтр');
+  renderList();
+  return h('div', { class: 'card' }, heading,
+    h('p', { class: 'settings-note' }, 'Напишите ключевое слово в любом месте запроса: «вк» откроет ВКонтакте, «ютуб братишкин» — поиск YouTube. В шаблоне поиска {query} заменяется оставшимися словами. Можно выключать, менять и удалять фильтры.'),
+    h('div', { class: 'search-filter-add' }, name, keywords, home, search, add),
+    list);
+}
+
 function darkSitesRow() {
   const chips = h('div', { class: 'pw-never' });
   const row = h('div', {}, chips);
@@ -3183,6 +3270,7 @@ const SETTINGS_CATS = [
         toggle(() => S.settings.autoTranslate, (value) => set('auto_translate', value))),
       setting('Подсказки в адресной строке', 'Показывать избранное, историю, исправления и варианты поискового запроса при вводе',
         toggle(() => S.settings.searchSuggestions !== false, (value) => set('search_suggestions', value)))),
+    searchFiltersCard(),
     h('div', { class: 'card' }, h('h2', {}, 'Данные браузера'),
       setting('Папка с данными', 'Профиль, избранное, история, пароли и обои — всё хранится здесь на этом компьютере',
         h('button', { class: 'text-btn outline', onclick: () => send('open_data_dir') }, 'Открыть папку'))),
@@ -3492,6 +3580,8 @@ window.addEventListener('contextmenu', (event) => {
 window.ui = {
   setState,
   downloadStarted: animateDownloadStart,
+  downloadProgress,
+  blockedProgress,
   pluginPreview: showPluginPreview,
   pluginPreviewClosed: () => { pluginPreviewNode?.remove(); pluginPreviewNode = null; },
   widgetData,

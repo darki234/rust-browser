@@ -2681,3 +2681,14 @@ body.panel-custom.bar-island.island-tabs #tabs { background: var(--toolbar); }
 body.glass.panel-custom #titlebar { background: var(--glass-frame); }
 body.glass.panel-custom :is(#toolbar, #favbar, #findbar, .tab.active),
 body.glass.panel-custom.bar-island.island-tabs #tabs { background: var(--glass-toolbar); }
+
+.search-filter-list { display: grid; gap: 7px; padding: 0 14px 12px; }
+.search-filter { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.search-filter summary { cursor: pointer; padding: 10px 12px; color: var(--text); font-size: 12px; font-weight: 600; }
+.search-filter-fields { display: grid; gap: 8px; padding: 0 12px 12px; }
+.search-filter-fields label, .search-filter-add { display: grid; gap: 5px; color: var(--muted); font-size: 11px; }
+.search-filter-fields .field, .search-filter-add .field { width: 100%; }
+.search-filter-enabled { display: flex !important; align-items: center; gap: 7px !important; }
+.search-filter-add { padding: 0 14px 12px; }
+.search-filter-add .text-btn { justify-self: start; }
+.settings-note { margin: 4px 18px 12px; color: var(--muted); font-size: 12px; line-height: 1.45; }

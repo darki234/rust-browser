@@ -40,6 +40,78 @@ pub struct CustomButton {
     pub url: String,
 }
 
+/// Фильтр адресной строки: совпавшее ключевое слово ведёт на сайт или его поиск.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SearchShortcut {
+    pub name: String,
+    pub keywords: Vec<String>,
+    pub home_url: String,
+    /// Пусто — открывать главную; иначе URL-шаблон, куда подставляется кодированный запрос.
+    pub search_url: String,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool { true }
+
+fn preset(name: &str, keywords: &str, home_url: &str, search_url: &str) -> SearchShortcut {
+    SearchShortcut {
+        name: name.into(),
+        keywords: keywords.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect(),
+        home_url: home_url.into(),
+        search_url: search_url.into(),
+        enabled: true,
+    }
+}
+
+pub fn default_search_shortcuts() -> Vec<SearchShortcut> {
+    vec![
+        preset("ВКонтакте", "вк, вконтакте, vk, vkontakte", "https://vk.com/", "https://vk.com/search?c[q]={query}"),
+        preset("YouTube", "ютуб, ютубе, ютюб, youtube, youtube.com", "https://www.youtube.com/", "https://www.youtube.com/results?search_query={query}"),
+        preset("Google", "гугл, google", "https://www.google.com/", "https://www.google.com/search?q={query}"),
+        preset("Яндекс", "яндекс, yandex", "https://yandex.ru/", "https://yandex.ru/search/?text={query}"),
+        preset("DuckDuckGo", "duckduckgo, дакдакго", "https://duckduckgo.com/", "https://duckduckgo.com/?q={query}"),
+        preset("Википедия", "википедия, вики, wikipedia, wiki", "https://ru.wikipedia.org/", "https://ru.wikipedia.org/w/index.php?search={query}"),
+        preset("GitHub", "github, github.com, гитхаб", "https://github.com/", "https://github.com/search?q={query}"),
+        preset("Google Карты", "google maps, гугл карты, карты, карта, maps", "https://maps.google.com/", "https://www.google.com/maps/search/?api=1&query={query}"),
+        preset("Яндекс Карты", "яндекс карты, yandex maps", "https://yandex.ru/maps/", "https://yandex.ru/maps/?text={query}"),
+        preset("Twitch", "твич, twitch", "https://www.twitch.tv/", "https://www.twitch.tv/search?term={query}"),
+        preset("Reddit", "реддит, reddit", "https://www.reddit.com/", "https://www.reddit.com/search/?q={query}"),
+        preset("X / Twitter", "твиттер, twitter", "https://x.com/", "https://x.com/search?q={query}"),
+        preset("Instagram", "инстаграм, инста, instagram, insta", "https://www.instagram.com/", ""),
+        preset("TikTok", "тикток, tiktok", "https://www.tiktok.com/", "https://www.tiktok.com/search?q={query}"),
+        preset("Telegram", "телеграм, телега, telegram, tg", "https://web.telegram.org/", ""),
+        preset("Facebook", "фейсбук, facebook, fb", "https://www.facebook.com/", "https://www.facebook.com/search/top?q={query}"),
+        preset("LinkedIn", "linkedin, линкедин", "https://www.linkedin.com/", "https://www.linkedin.com/search/results/all/?keywords={query}"),
+        preset("Pinterest", "pinterest, пинтерест", "https://www.pinterest.com/", "https://www.pinterest.com/search/pins/?q={query}"),
+        preset("Amazon", "amazon, амазон", "https://www.amazon.com/", "https://www.amazon.com/s?k={query}"),
+        preset("Ozon", "ozon, озон", "https://www.ozon.ru/", "https://www.ozon.ru/search/?text={query}"),
+        preset("Wildberries", "wildberries, вайлдберриз, wb", "https://www.wildberries.ru/", "https://www.wildberries.ru/catalog/0/search.aspx?search={query}"),
+        preset("Avito", "авито, avito", "https://www.avito.ru/", "https://www.avito.ru/all?q={query}"),
+        preset("AliExpress", "aliexpress, алиэкспресс", "https://www.aliexpress.com/", "https://www.aliexpress.com/wholesale?SearchText={query}"),
+        preset("Steam", "steam, стим", "https://store.steampowered.com/", "https://store.steampowered.com/search/?term={query}"),
+        preset("Spotify", "spotify, спотифай", "https://open.spotify.com/", "https://open.spotify.com/search/{query}"),
+        preset("Netflix", "netflix, нетфликс", "https://www.netflix.com/", ""),
+        preset("Rutube", "rutube, рутуб", "https://rutube.ru/", "https://rutube.ru/search/?query={query}"),
+        preset("Gmail", "gmail, джимейл", "https://mail.google.com/", ""),
+        preset("Microsoft Bing", "bing, бинг", "https://www.bing.com/", "https://www.bing.com/search?q={query}"),
+    ]
+}
+
+pub fn validate_search_shortcuts(list: Vec<SearchShortcut>) -> Vec<SearchShortcut> {
+    list.into_iter().take(60).filter_map(|mut item| {
+        item.name = item.name.trim().chars().take(50).collect();
+        item.keywords = item.keywords.into_iter().map(|s| s.trim().chars().take(60).collect::<String>())
+            .filter(|s| !s.is_empty()).take(12).collect();
+        let valid_http = |url: &str| (url.starts_with("https://") || url.starts_with("http://"))
+            && url.len() <= 2048 && !url.chars().any(char::is_whitespace);
+        if item.name.is_empty() || item.keywords.is_empty() || !valid_http(&item.home_url)
+            || (!item.search_url.is_empty() && (!valid_http(&item.search_url) || !item.search_url.contains("{query}")))
+        { return None; }
+        Some(item)
+    }).collect()
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -47,6 +119,8 @@ pub struct Settings {
     pub blocked_total: u64,
     /// Идентификатор поисковой системы, см. ENGINES в main.rs.
     pub search: String,
+    /// Слова-маркеры адресной строки и URL-шаблоны для перехода к сайтам.
+    pub search_shortcuts: Vec<SearchShortcut>,
     /// "system" | "light" | "dark"
     pub theme: String,
     /// Открывать вкладки прошлого сеанса при запуске.
@@ -149,6 +223,7 @@ impl Default for Settings {
             adblock: true,
             blocked_total: 0,
             search: "google".to_string(),
+            search_shortcuts: default_search_shortcuts(),
             theme: "system".to_string(),
             restore_session: true,
             favbar: false,
@@ -260,8 +335,9 @@ impl Store {
     pub fn load(dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&dir);
         let original_bookmarks: Vec<Bookmark> = read_json(&dir.join("bookmarks.json"));
-        let bookmarks = deduplicate_bookmarks(original_bookmarks.clone());
-        let changed_bookmarks = bookmarks.len() != original_bookmarks.len();
+        let original_bookmark_count = original_bookmarks.len();
+        let bookmarks = deduplicate_bookmarks(original_bookmarks);
+        let changed_bookmarks = bookmarks.len() != original_bookmark_count;
         let mut store = Self {
             bookmarks,
             history: read_json(&dir.join("history.json")),
@@ -271,6 +347,7 @@ impl Store {
             dir: Some(dir),
         };
         if changed_bookmarks { store.save_bookmarks(); }
+        store.settings.search_shortcuts = validate_search_shortcuts(std::mem::take(&mut store.settings.search_shortcuts));
         store
     }
 
@@ -359,8 +436,9 @@ impl Store {
     pub fn reload_bookmarks(&mut self) {
         if let Some(dir) = &self.dir {
             let loaded: Vec<Bookmark> = read_json(&dir.join("bookmarks.json"));
-            self.bookmarks = deduplicate_bookmarks(loaded.clone());
-            if self.bookmarks.len() != loaded.len() { self.save_bookmarks(); }
+            let loaded_count = loaded.len();
+            self.bookmarks = deduplicate_bookmarks(loaded);
+            if self.bookmarks.len() != loaded_count { self.save_bookmarks(); }
         }
     }
 
@@ -392,9 +470,12 @@ impl Store {
 
     /// Добавляет закладки, которых ещё нет. Возвращает, сколько добавлено.
     pub fn add_bookmarks(&mut self, list: Vec<Bookmark>) -> usize {
+        // Импорт браузерных закладок может содержать тысячи записей. Индекс сохраняет
+        // те же правила same_url, но не сравнивает каждую запись со всем списком.
+        let mut seen: HashSet<BookmarkKey> = self.bookmarks.iter().map(|b| bookmark_key(&b.url)).collect();
         let mut added = 0;
         for bookmark in list {
-            if !self.is_bookmarked(&bookmark.url) {
+            if seen.insert(bookmark_key(&bookmark.url)) {
                 self.bookmarks.push(bookmark);
                 added += 1;
             }
@@ -592,15 +673,23 @@ fn bare(url: &str) -> &str {
     url.strip_prefix("www.").unwrap_or(url)
 }
 
+#[derive(Hash, Eq, PartialEq)]
+enum BookmarkKey {
+    Web(String, String),
+    Exact(String),
+}
+
+fn bookmark_key(url: &str) -> BookmarkKey {
+    match canonical_url(url) {
+        Some((host, path)) => BookmarkKey::Web(host, path),
+        None => BookmarkKey::Exact(url.to_string()),
+    }
+}
+
 /// Удаляет повторные закладки по той же канонизации, что используется в поиске и импорте.
 pub fn deduplicate_bookmarks(bookmarks: Vec<Bookmark>) -> Vec<Bookmark> {
-    let mut seen: HashSet<(String, String)> = HashSet::with_capacity(bookmarks.len());
-    bookmarks.into_iter().filter(|bookmark| {
-        // HTTP(S) получает канонический ключ; прочие схемы совпадают только по точной строке.
-        // Для необрабатываемых адресов пустой первый компонент не пересечётся с валидным хостом.
-        let key = canonical_url(&bookmark.url).unwrap_or_else(|| (String::new(), bookmark.url.clone()));
-        seen.insert(key)
-    }).collect()
+    let mut seen: HashSet<BookmarkKey> = HashSet::with_capacity(bookmarks.len());
+    bookmarks.into_iter().filter(|bookmark| seen.insert(bookmark_key(&bookmark.url))).collect()
 }
 
 /// Один и тот же адрес, даже если записан чуть иначе: http и https считаются одним
@@ -672,6 +761,7 @@ mod tests {
         assert!(settings.panel_color.is_empty());
         assert!(settings.restore_session);
         assert_eq!(settings.sleep_minutes, 15);
+        assert!(settings.search_shortcuts.len() >= 24);
     }
 
     #[test]

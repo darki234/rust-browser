@@ -54,8 +54,16 @@ class SyncManager(private val context: Context, private val store: Store, privat
 
     /** При возвращении в приложение и при уходе из него — если давно не было. */
     fun syncIfStale(maxAgeMs: Long) {
+        if (!store.autoSync) return
         val acc = account ?: return
         if (now() - acc.synced * 1000 > maxAgeMs) syncNow(manual = false)
+    }
+
+    /** Отключение останавливает фоновый обмен и LAN-опрос; ручная кнопка остаётся доступна. */
+    fun setAutoSync(enabled: Boolean) {
+        store.autoSync = enabled
+        store.saveSettings()
+        if (enabled) startPolling() else stopPolling()
     }
 
     // ---------- опрос компьютера ----------
@@ -64,7 +72,7 @@ class SyncManager(private val context: Context, private val store: Store, privat
     private var lastRev: Long? = null
     private val poll = object : Runnable {
         override fun run() {
-            if (!polling) return
+            if (!polling || !store.autoSync) return
             val acc = account
             if (acc != null && !busy) {
                 val key = acc.group
@@ -84,7 +92,7 @@ class SyncManager(private val context: Context, private val store: Store, privat
     }
 
     fun startPolling() {
-        if (polling) return
+        if (!store.autoSync || polling) return
         polling = true
         main.postDelayed(poll, 1_500)
     }
@@ -99,11 +107,20 @@ class SyncManager(private val context: Context, private val store: Store, privat
 
     // ---------- синхронизация ----------
 
-    private fun localNow(): Map<String, Any> =
-        engine.localSections(store.bookmarks.toList(), store.history.toList(), store.historyCleared, passwords.toJson(), store.sentTabs)
+    private fun localNow(): Map<String, Any> {
+        val sections = engine.localSections(store.bookmarks.toList(), store.history.toList(), store.historyCleared, passwords.toJson(), store.sentTabs)
+        return sections.filterKeys { name -> when (name) {
+            "bookmarks" -> store.syncBookmarks
+            "history" -> store.syncHistory
+            "passwords" -> store.syncPasswords
+            "sent_tabs" -> store.syncSentTabs
+            else -> true
+        } }
+    }
 
     /** Wi‑Fi, затем диск. [lanOnly] — когда компьютер сам сказал, что у него новое. */
     fun syncNow(manual: Boolean, lanOnly: Boolean = false) {
+        if (!manual && !store.autoSync) return
         val acc = account ?: return
         if (busy) return
         busy = true

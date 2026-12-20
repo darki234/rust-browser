@@ -118,6 +118,27 @@ await check('начало скачивания заметно подсвечив
   } finally { await ui.evaluate(`setState({ downloads: ${previous} })`); }
 });
 
+await check('точечное обновление прогресса загрузки не теряет счётчики и кольцо', async () => {
+  const previous = await ui.evaluate('JSON.stringify(S.downloads)');
+  try {
+    await ui.evaluate("setState({ downloads: [{ id: 987654321, name: 'e2e.bin', url: 'https://example.test/e2e.bin', path: '', state: 'progress', received: 25, total: 100 }] })");
+    await ui.evaluate('ui.downloadProgress(987654321, 60, 100)');
+    const result = await ui.evaluate("({ received: S.downloads[0].received, offset: parseFloat(getComputedStyle(document.querySelector('#downloads')).getPropertyValue('--offset')) })");
+    if (result.received !== 60 || Math.abs(result.offset - 40.2) > 0.1) throw new Error(`состояние прогресса: ${JSON.stringify(result)}`);
+  } finally { await ui.evaluate(`setState({ downloads: ${previous} })`); }
+});
+
+await check('точечные счётчики блокировщика обновляются корректно', async () => {
+  const previous = await ui.evaluate("({ id: S.active, blocked: S.tabs.find((tab) => tab.id === S.active)?.blocked || 0, total: S.blockedTotal })");
+  try {
+    await ui.evaluate(`ui.blockedProgress([[${previous.id}, ${previous.blocked + 1}]], ${previous.total + 1})`);
+    const current = await ui.evaluate("({ blocked: S.tabs.find((tab) => tab.id === S.active)?.blocked || 0, total: S.blockedTotal, badge: document.querySelector('#shieldbadge').textContent })");
+    if (current.blocked !== previous.blocked + 1 || current.total !== previous.total + 1) throw new Error(`счётчики: ${JSON.stringify(current)}`);
+  } finally {
+    await ui.evaluate(`ui.blockedProgress([[${previous.id}, ${previous.blocked}]], ${previous.total})`);
+  }
+});
+
 await check('повторное состояние вкладок не вызывает лишний перерасчёт layout', async () => {
   const reads = await ui.evaluate(`(() => {
     const original = Element.prototype.getBoundingClientRect;

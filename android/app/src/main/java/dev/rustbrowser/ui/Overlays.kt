@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -86,6 +87,7 @@ import dev.rustbrowser.Browser
 import dev.rustbrowser.ENGINES
 import dev.rustbrowser.MainActivity
 import dev.rustbrowser.Screen
+import dev.rustbrowser.SearchShortcut
 import dev.rustbrowser.Tab
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -109,12 +111,13 @@ fun BoxScope.Overlays(b: Browser, p: Palette, activity: MainActivity) {
         b.screen == Screen.Menu, modifier = Modifier.align(Alignment.BottomCenter),
         enter = slideInVertically(tween(260)) { it } + fadeIn(tween(160)), exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160)),
     ) { MenuSheet(b, p) }
-    for ((screen, title) in listOf(Screen.Bookmarks to "Закладки", Screen.History to "История", Screen.Settings to "Настройки", Screen.Passwords to "Пароли")) {
+    for ((screen, title) in listOf(Screen.Bookmarks to "Закладки", Screen.History to "История", Screen.Settings to "Настройки", Screen.SearchFilters to "Фильтры поиска", Screen.Passwords to "Пароли")) {
         AnimatedVisibility(b.screen == screen, enter = slideInHorizontally(tween(240)) { it }, exit = slideOutHorizontally(tween(200)) { it }) {
             Panel(title, p, onBack = { b.screen = Screen.None }) {
                 when (screen) {
                     Screen.Bookmarks -> BookmarksList(b, p)
                     Screen.History -> HistoryList(b, p)
+                    Screen.SearchFilters -> SearchFiltersList(b, p)
                     Screen.Passwords -> PasswordsList(activity, p)
                     else -> SettingsList(b, p, activity)
                 }
@@ -146,10 +149,19 @@ private fun SearchScreen(b: Browser, p: Palette) {
             .distinctBy { it.url }.take(if (needle.isEmpty()) 6 else 8).toList()
     }
     val engine = ENGINES.firstOrNull { it.first == b.store.engine }?.second ?: "Google"
+    val targetUrl = if (q.isNotEmpty()) b.store.searchUrl(q) else ""
+    val targetName = when {
+        "youtube.com" in targetUrl -> "YouTube"
+        "wikipedia.org" in targetUrl -> "Википедия"
+        "github.com" in targetUrl -> "GitHub"
+        "yandex.ru/maps" in targetUrl -> "Яндекс Карты"
+        "google.com/maps" in targetUrl || "maps.google.com" in targetUrl -> "Карты"
+        else -> engine
+    }
     Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
             if (q.isNotEmpty() && q != initial) item {
-                Row2(RbIcons.search, "Искать «$q»", engine, p, accent = true) { b.navigate(q) }
+                Row2(RbIcons.search, "Искать «$q»", targetName, p, accent = true) { b.navigate(q) }
             }
             items(suggestions, key = { it.url }) { s ->
                 Row2(if (s.star) RbIcons.star else RbIcons.clock, s.title.ifBlank { s.url }, displayUrl(s.url), p) { b.navigate(s.url) }
@@ -341,6 +353,7 @@ private fun MenuSheet(b: Browser, p: Palette) {
             MenuAction(RbIcons.mask, "Инкогнито") { b.newTab(incognito = true); b.screen = Screen.None },
             MenuAction(RbIcons.library, "Закладки") { b.screen = Screen.Bookmarks },
             MenuAction(RbIcons.clock, "История") { b.screen = Screen.History },
+            MenuAction(RbIcons.download, "Загрузки") { b.screen = Screen.None; b.openDownloads() },
             MenuAction(RbIcons.share, "Поделиться", page) { b.screen = Screen.None; b.share() },
             MenuAction(RbIcons.search, "Найти", page) { b.screen = Screen.Find },
             MenuAction(RbIcons.desktop, "Для ПК", page, on = tab.desktop) { b.toggleDesktop(); b.screen = Screen.None },
@@ -461,6 +474,7 @@ private fun SettingsList(b: Browser, p: Palette, activity: MainActivity) {
         item {
             Card(p, "Поиск") {
                 Chips(ENGINES.map { it.first to it.second }, s.engine, p) { s.engine = it; s.saveSettings() }
+                Action("Настроить фильтры поиска · ${s.searchShortcuts.size}", p) { b.screen = Screen.SearchFilters }
             }
         }
         item {
@@ -556,8 +570,23 @@ private fun AccountCard(activity: MainActivity, p: Palette) {
     val acc = sync.account
     var paste by remember { mutableStateOf(false) }
     Card(p, "Синхронизация") {
+        Toggle("Автоматическая синхронизация", "Обмен при возвращении в приложение и поиск компьютера по Wi‑Fi; ручная синхронизация остаётся доступной", activity.store.autoSync, p) {
+            sync.setAutoSync(it)
+        }
+        Toggle("Синхронизировать закладки", "Объединять закладки с компьютером", activity.store.syncBookmarks, p) {
+            activity.store.syncBookmarks = it; activity.store.saveSettings()
+        }
+        Toggle("Синхронизировать историю", "Объединять историю просмотров", activity.store.syncHistory, p) {
+            activity.store.syncHistory = it; activity.store.saveSettings()
+        }
+        Toggle("Синхронизировать пароли", "Передавать зашифрованные пароли между устройствами", activity.store.syncPasswords, p) {
+            activity.store.syncPasswords = it; activity.store.saveSettings()
+        }
+        Toggle("Синхронизировать вкладки", "Отправленные вкладки приходят и уходят между устройствами", activity.store.syncSentTabs, p) {
+            activity.store.syncSentTabs = it; activity.store.saveSettings()
+        }
         if (acc == null) {
-            Text("Закладки, история, пароли и отправка вкладок — общие с Alloy на компьютере. Подключение один раз по QR-коду, без аккаунтов и паролей. Дома данные идут напрямую по Wi‑Fi, вне дома — через ваш диск. Всё зашифровано.",
+            Text("Подключение к Alloy на компьютере — один раз по QR-коду, без аккаунта. Дома обмен идёт напрямую по Wi‑Fi, вне дома — через ваш диск. Ниже можно выбрать, какие данные синхронизировать.",
                 color = p.muted, fontSize = 13.sp)
             Text("На компьютере: Параметры → Синхронизация → «Включить синхронизацию».", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
             sync.error?.let { Text(it, color = Color(0xFFE5484D), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }

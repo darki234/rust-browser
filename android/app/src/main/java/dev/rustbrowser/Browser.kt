@@ -40,7 +40,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
-enum class Screen { None, Search, Tabs, Menu, Bookmarks, History, Settings, Find, Passwords }
+enum class Screen { None, Search, Tabs, Menu, Bookmarks, History, Settings, SearchFilters, Find, Passwords }
 
 /** Предложение сохранить пароль после входа на сайт. */
 data class PwOffer(val origin: String, val username: String, val password: String)
@@ -207,6 +207,12 @@ class Browser(private val activity: MainActivity, val store: Store) {
         if (tab.isStart) return
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url).putExtra(Intent.EXTRA_SUBJECT, tab.title)
         activity.startActivity(Intent.createChooser(send, null))
+    }
+
+    /** Передаёт управление штатному списку Android-загрузок. */
+    fun openDownloads() {
+        runCatching { activity.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
+            .onFailure { Toast.makeText(activity, "Список загрузок недоступен", Toast.LENGTH_SHORT).show() }
     }
 
     // ---------- тёмные сайты, память, сеанс ----------
@@ -381,6 +387,10 @@ class Browser(private val activity: MainActivity, val store: Store) {
     /** «На компьютер»: вкладка уйдёт через синхронизацию и откроется там. */
     fun sendToPc() {
         val tab = active?.takeIf { it.url.startsWith("http") } ?: return
+        if (!store.syncSentTabs) {
+            Toast.makeText(activity, "Синхронизация вкладок отключена в настройках", Toast.LENGTH_SHORT).show()
+            return
+        }
         val sent = activity.sync.sendToPc(tab.url, tab.title)
         Toast.makeText(activity, if (sent) "Отправлено — вкладка откроется на компьютере" else "Сначала войдите в аккаунт: Настройки → Аккаунт", Toast.LENGTH_SHORT).show()
     }
