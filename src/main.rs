@@ -7152,6 +7152,14 @@ fn engine_args(proxy: Option<&wry::ProxyConfig>, process_limit: u32) -> String {
         // сайты делят процессы: меньше памяти, но одна тяжёлая вкладка может тормозить соседей
         args.push_str(&format!(" --renderer-process-limit={process_limit}"));
     }
+    // Порт отладки нужен только для E2E: WebView2 options, заданные Wry, могут перекрыть
+    // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. Не включаем удалённую отладку в release-сборках.
+    if cfg!(debug_assertions) {
+        if let Some(port) = std::env::var("RUST_BROWSER_E2E_PORT").ok()
+            .and_then(|value| value.parse::<u16>().ok()).filter(|port| *port != 0) {
+            args.push_str(&format!(" --remote-debugging-port={port}"));
+        }
+    }
     args
 }
 

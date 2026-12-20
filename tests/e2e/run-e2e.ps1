@@ -32,7 +32,8 @@ New-Item -ItemType Directory -Force $artifactDir | Out-Null
 $env:E2E_ARTIFACTS = $artifactDir
 # сервер синхронизации — только на этом компьютере (без запроса брандмауэра)
 $env:RB_LAN_BIND = '127.0.0.1'
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --disable-features=CalculateNativeWinOcclusion"
+$env:RUST_BROWSER_E2E_PORT = "$Port"
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--disable-features=CalculateNativeWinOcclusion'
 
 if (-not ('E2EWin' -as [type])) {
 Add-Type @'
@@ -79,6 +80,7 @@ finally {
     Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item Env:\RUST_BROWSER_DATA -ErrorAction SilentlyContinue
     Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+    Remove-Item Env:\RUST_BROWSER_E2E_PORT -ErrorAction SilentlyContinue
     Remove-Item Env:\RB_LAN_BIND -ErrorAction SilentlyContinue
     Remove-Item Env:\E2E_ARTIFACTS -ErrorAction SilentlyContinue
 }
