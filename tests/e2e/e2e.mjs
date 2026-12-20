@@ -76,6 +76,17 @@ await check('интерфейс загрузился', async () => {
   await waitFor(() => ui.evaluate('S.tabs.length >= 1 && lastChrome > 0'));
 });
 
+await check('меню поисковика располагается выше плиток новой вкладки', async () => {
+  await ui.evaluate("send('new_tab')");
+  await waitFor(() => ui.evaluate('activeTab()?.start'));
+  await ui.evaluate('engineBtn.click()');
+  await waitFor(() => ui.evaluate("engineMenu.classList.contains('open')"));
+  const z = await ui.evaluate("getComputedStyle(document.querySelector('.searchbox')).zIndex");
+  if (z !== '5') throw new Error(`строка поиска не поднимается над плитками: z-index=${z}`);
+  await ui.evaluate("engineBtn.click(); send('close_tab', { id: S.active })");
+  await waitFor(() => ui.evaluate('S.tabs.length === 1'));
+});
+
 await check('открывается страница во вкладке', async () => {
   await ui.evaluate(`send('navigate', { text: ${JSON.stringify(FIXTURE)} })`);
   await waitFor(async () => (await targets()).some((t) => t.title === 'Тестовая страница'));

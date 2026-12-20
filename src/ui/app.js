@@ -306,8 +306,15 @@ function applyAppearance(s) {
   }
   const body = document.body.classList;
   body.toggle('panel-custom', /^#[0-9a-f]{6}$/i.test(s.panelColor || ''));
-  if (body.contains('panel-custom')) root.setProperty('--panel-custom', s.panelColor);
-  else root.removeProperty('--panel-custom');
+  if (body.contains('panel-custom')) {
+    root.setProperty('--panel-custom', s.panelColor);
+    const rgb = [1, 3, 5].map((i) => parseInt(s.panelColor.slice(i, i + 2), 16));
+    const brightness = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000;
+    root.setProperty('--panel-ink', brightness > 150 ? '#171820' : '#f5f6fa');
+  } else {
+    root.removeProperty('--panel-custom');
+    root.removeProperty('--panel-ink');
+  }
   body.toggle('tint', !!s.tintFrame);
   for (const m of ['smooth', 'fast', 'bouncy', 'off']) body.toggle('motion-' + m, s.motion === m);
   // вертикальные вкладки на время «только сайта» уступают обычной полосе: её проще прятать
