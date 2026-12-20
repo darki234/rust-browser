@@ -2,7 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -File tests\e2e\run-e2e.ps1 [-Release]
 # Собирает браузер, запускает отдельную тестовую копию (своя папка данных, окно за
 # пределами экрана, чтобы не мешать), прогоняет e2e.mjs и всё за собой убирает.
-param([switch]$Release, [int]$Port = 9333)
+param([switch]$Release, [int]$Port = 0)
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -20,6 +20,12 @@ $data = Join-Path $env:TEMP ("rust-browser-e2e-" + [guid]::NewGuid().ToString('N
 New-Item -ItemType Directory $data | Out-Null
 '{"restore_session":false}' | Set-Content "$data\settings.json" -Encoding Ascii
 $env:RUST_BROWSER_DATA = $data
+if ($Port -eq 0) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $Port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+}
 $artifactDir = Join-Path $root 'target\e2e-artifacts'
 Remove-Item $artifactDir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $artifactDir | Out-Null
