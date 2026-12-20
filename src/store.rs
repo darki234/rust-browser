@@ -65,6 +65,8 @@ pub struct Settings {
     pub battery_saver: bool,
     /// Цвет акцента "#rrggbb"; пусто — фирменный индиго.
     pub accent: String,
+    /// Пользовательский цвет верхней панели; пустая строка — цвета темы.
+    pub panel_color: String,
     /// Подкрашивать рамку окна цветом акцента.
     pub tint_frame: bool,
     /// Подкрашивать панели цветом сайта под активной вкладкой.
@@ -156,6 +158,7 @@ impl Default for Settings {
             efficiency_mode: true,
             battery_saver: true,
             accent: String::new(),
+            panel_color: String::new(),
             tint_frame: false,
             site_tint: false,
             glass: 0,
@@ -666,6 +669,7 @@ mod tests {
         assert!(!settings.adblock);
         assert_eq!(settings.search, "google");
         assert_eq!(settings.theme, "system");
+        assert!(settings.panel_color.is_empty());
         assert!(settings.restore_session);
         assert_eq!(settings.sleep_minutes, 15);
     }

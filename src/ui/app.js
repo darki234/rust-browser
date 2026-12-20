@@ -274,7 +274,7 @@ const PLUGIN_THEME_PROPS = {
 };
 function applyAppearance(s) {
   const pluginTheme = (S.plugins || []).find((plugin) => plugin.enabled && plugin.theme)?.theme || null;
-  const key = [s.accent, s.tintFrame, s.motion, s.barStyle, !!S.siteOnly, s.newtabLayout, S.dark, s.theme, s.glass, s.islandWidth, s.islandRadius, s.islandTabs, s.tileSize, JSON.stringify(pluginTheme)].join('|');
+  const key = [s.accent, s.panelColor, s.tintFrame, s.siteTint, s.motion, s.barStyle, !!S.siteOnly, s.newtabLayout, S.dark, s.theme, s.glass, s.islandWidth, s.islandRadius, s.islandTabs, s.tileSize, JSON.stringify(pluginTheme)].join('|');
   if (key === appearanceKey) return;
   appearanceKey = key;
   const root = document.documentElement.style;
@@ -305,6 +305,9 @@ function applyAppearance(s) {
     }
   }
   const body = document.body.classList;
+  body.toggle('panel-custom', /^#[0-9a-f]{6}$/i.test(s.panelColor || ''));
+  if (body.contains('panel-custom')) root.setProperty('--panel-custom', s.panelColor);
+  else root.removeProperty('--panel-custom');
   body.toggle('tint', !!s.tintFrame);
   for (const m of ['smooth', 'fast', 'bouncy', 'off']) body.toggle('motion-' + m, s.motion === m);
   // вертикальные вкладки на время «только сайта» уступают обычной полосе: её проще прятать
@@ -379,6 +382,19 @@ function colorSetting() {
   return h('div', { class: 'set wallset' },
     h('div', { class: 'label' }, 'Цвет браузера', h('small', {}, 'Кнопки, выделение, узоры обоев — последний кружок для своего цвета')),
     h('div', { class: 'walls swatches' }, ...swatches, picker));
+}
+
+function panelColorSetting() {
+  const picker = h('input', { type: 'color', class: 'swatch custom', title: 'Выбрать цвет панели' });
+  picker.addEventListener('input', () => set('panel_color', picker.value));
+  const reset = h('button', { class: 'text-btn outline', onclick: () => set('panel_color', '') }, 'Цвет темы');
+  settingsUpdaters.push(() => {
+    const color = S.settings.panelColor || '';
+    picker.value = /^#[0-9a-f]{6}$/i.test(color) ? color : '#41414b';
+    picker.classList.toggle('on', !!color);
+    reset.disabled = !color;
+  });
+  return setting('Свой цвет панели вкладок', 'Задайте любой цвет для верхней панели и строки адреса. Кнопка «Цвет темы» вернёт оформление выбранной темы.', picker, reset);
 }
 
 let lastActiveTab = null;
@@ -3120,6 +3136,7 @@ const SETTINGS_CATS = [
       ...paletteFree([colorSetting(),
         setting('Подкрасить рамку окна', 'Полоса вкладок и панель слегка окрашиваются в цвет браузера',
           toggle(() => S.settings.tintFrame, (value) => set('tint_frame', value)))]),
+      panelColorSetting(),
       setting('Цвет панели от сайта', 'Верхняя панель мягко подстраивается под цвет активной страницы; особенно заметно в режиме «Остров»',
         toggle(() => S.settings.siteTint, (value) => set('site_tint', value))),
       glassSetting(),

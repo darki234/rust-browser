@@ -206,6 +206,15 @@ await check('цвет браузера и вертикальные вкладк�
   await waitFor(() => ui.evaluate("!document.body.classList.contains('bar-vertical') && lastChromeKey.endsWith('|0')"));
 });
 
+await check('свой цвет точно перекрашивает верхнюю панель и сбрасывается к теме', async () => {
+  await ui.evaluate("send('set', { key: 'panel_color', value: '#da2f82' })");
+  await waitFor(() => ui.evaluate("S.settings.panelColor === '#da2f82' && document.body.classList.contains('panel-custom')"));
+  const color = await ui.evaluate("getComputedStyle(document.querySelector('#titlebar')).backgroundColor");
+  if (color !== 'rgb(218, 47, 130)') throw new Error(`цвет верхней панели не применился: ${color}`);
+  await ui.evaluate("send('set', { key: 'panel_color', value: '' })");
+  await waitFor(() => ui.evaluate("!document.body.classList.contains('panel-custom')"));
+});
+
 await check('живые обои рисуются', async () => {
   const before = await tabsCount();
   await ui.evaluate("send('set', { key: 'wallpaper', value: 'particles' }); send('new_tab')");

@@ -1648,15 +1648,18 @@ body.nt-tiles #stat { position: static; margin-top: 28px; }
 
 /* ---------- цвет рамки и наборы анимаций ---------- */
 
-body.tint #titlebar {
+body.tint:not(.panel-custom) #titlebar {
   background:
     color-mix(in srgb, var(--accent) 16%, var(--frame));
 }
-body.tint #toolbar, body.tint #favbar, body.tint #findbar, body.tint .tab.active {
+body.tint:not(.panel-custom) #toolbar,
+body.tint:not(.panel-custom) #favbar,
+body.tint:not(.panel-custom) #findbar,
+body.tint:not(.panel-custom) .tab.active {
   background: color-mix(in srgb, var(--accent) 7%, var(--toolbar));
 }
-body.tint .tab .foot.l { background: radial-gradient(circle at 0 0, transparent 9.5px, color-mix(in srgb, var(--accent) 7%, var(--toolbar)) 10px); }
-body.tint .tab .foot.r { background: radial-gradient(circle at 100% 0, transparent 9.5px, color-mix(in srgb, var(--accent) 7%, var(--toolbar)) 10px); }
+body.tint:not(.panel-custom) .tab .foot.l { background: radial-gradient(circle at 0 0, transparent 9.5px, color-mix(in srgb, var(--accent) 7%, var(--toolbar)) 10px); }
+body.tint:not(.panel-custom) .tab .foot.r { background: radial-gradient(circle at 100% 0, transparent 9.5px, color-mix(in srgb, var(--accent) 7%, var(--toolbar)) 10px); }
 
 /* «Быстрые»: всё появляется почти сразу */
 body.motion-fast *, body.motion-fast *::before, body.motion-fast *::after { transition-duration: .08s !important; }
@@ -2622,9 +2625,23 @@ body.url-collapsed #urlbox.expanded {
 .set .label .proxy-result.bad { color: var(--danger); }
 
 /* Цвет сайта бережно тонирует рамку и toolbar во всех вариантах раскладки, включая остров. */
-body.site-tint #titlebar { background: color-mix(in srgb, var(--site-color) 18%, var(--frame)); }
-body.site-tint :is(#toolbar, #favbar, #findbar) { background: color-mix(in srgb, var(--site-color) 9%, var(--toolbar)); transition: background .3s; }
-body.site-tint.bar-island.island-tabs #tabs { background: color-mix(in srgb, var(--site-color) 9%, var(--toolbar)); transition: background .3s; }
-body.glass.site-tint #titlebar { background: color-mix(in srgb, var(--site-color) 18%, var(--glass-frame)); }
-body.glass.site-tint :is(#toolbar, #favbar, #findbar),
-body.glass.site-tint.bar-island.island-tabs #tabs { background: color-mix(in srgb, var(--site-color) 9%, var(--glass-toolbar)); }
+body.site-tint:not(.panel-custom) #titlebar { background: color-mix(in srgb, var(--site-color) 18%, var(--frame)); }
+body.site-tint:not(.panel-custom) :is(#toolbar, #favbar, #findbar) { background: color-mix(in srgb, var(--site-color) 9%, var(--toolbar)); transition: background .3s; }
+body.site-tint:not(.panel-custom).bar-island.island-tabs #tabs { background: color-mix(in srgb, var(--site-color) 9%, var(--toolbar)); transition: background .3s; }
+body.glass.site-tint:not(.panel-custom) #titlebar { background: color-mix(in srgb, var(--site-color) 18%, var(--glass-frame)); }
+body.glass.site-tint:not(.panel-custom) :is(#toolbar, #favbar, #findbar),
+body.glass.site-tint:not(.panel-custom).bar-island.island-tabs #tabs { background: color-mix(in srgb, var(--site-color) 9%, var(--glass-toolbar)); }
+
+/* Свой цвет задаёт именно пользователь, поэтому перекрывает цвета сайта/акцента,
+   но сохраняет выбранную прозрачность стеклянных панелей. */
+body.panel-custom {
+  --frame: var(--panel-custom);
+  --toolbar: color-mix(in srgb, var(--panel-custom) 82%, var(--bg));
+}
+body.panel-custom #chrome,
+body.panel-custom #titlebar { background: var(--frame); }
+body.panel-custom :is(#toolbar, #favbar, #findbar, .tab.active),
+body.panel-custom.bar-island.island-tabs #tabs { background: var(--toolbar); }
+body.glass.panel-custom #titlebar { background: var(--glass-frame); }
+body.glass.panel-custom :is(#toolbar, #favbar, #findbar, .tab.active),
+body.glass.panel-custom.bar-island.island-tabs #tabs { background: var(--glass-toolbar); }

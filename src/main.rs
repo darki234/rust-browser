@@ -2783,6 +2783,11 @@ impl App {
                 Some(color) if color.is_empty() || is_hex_color(color) => settings.accent = color.to_lowercase(),
                 _ => return,
             },
+            "panel_color" => match value.as_str() {
+                Some("") => settings.panel_color.clear(),
+                Some(color) if is_hex_color(color) => settings.panel_color = color.to_lowercase(),
+                _ => return,
+            },
             "tint_frame" => settings.tint_frame = value.as_bool().unwrap_or(settings.tint_frame),
             "site_tint" => settings.site_tint = value.as_bool().unwrap_or(settings.site_tint),
             "wallpaper_always" => {
@@ -4429,6 +4434,7 @@ impl App {
                 "efficiencyMode": settings.efficiency_mode,
                 "batterySaver": settings.battery_saver,
                 "accent": settings.accent,
+                "panelColor": settings.panel_color,
                 "tintFrame": settings.tint_frame,
                 "siteTint": settings.site_tint,
                 "glass": settings.glass,
