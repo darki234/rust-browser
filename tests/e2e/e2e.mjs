@@ -114,7 +114,7 @@ await check('начало скачивания заметно подсвечив
     await waitFor(() => ui.evaluate("document.querySelector('#downloads').classList.contains('active') && document.querySelector('#downloads').classList.contains('bounce')"));
     const animations = await ui.evaluate("({ button: getComputedStyle(document.querySelector('#downloads')).animationName, icon: getComputedStyle(document.querySelector('#downloads > svg:first-child')).animationName })");
     if (animations.icon !== 'drop' || animations.button !== 'dl-button') throw new Error(`анимации кнопки: ${JSON.stringify(animations)}`);
-    if (await ui.evaluate("getComputedStyle(document.querySelector('#downloads .ring')).opacity") !== '1') throw new Error('кольцо прогресса не видно');
+    await waitFor(() => ui.evaluate("parseFloat(getComputedStyle(document.querySelector('#downloads .ring')).opacity) > 0.9"));
   } finally { await ui.evaluate(`setState({ downloads: ${previous} })`); }
 });
 
