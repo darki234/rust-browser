@@ -411,6 +411,7 @@ await check('разделённый экран и группы вкладок', 
   const first = await ui.evaluate('S.active');
   await ui.evaluate(`send('open', { url: ${JSON.stringify(FIXTURE + '#b')}, newTab: true })`);
   await waitFor(async () => (await targets()).some((t) => t.url === FIXTURE + '#b')).catch((e) => { throw new Error('шаг 2: ' + e.message); });
+  await waitFor(() => ui.evaluate(`S.tabs.length === 2 && activeTab()?.url === ${JSON.stringify(FIXTURE + '#b')}`)).catch((e) => { throw new Error('шаг 2b: ' + e.message); });
   const second = await ui.evaluate('S.active');
   await ui.evaluate("send('split')");
   // В тестах окно свёрнуто и за пределами экрана, поэтому document.visibilityState
