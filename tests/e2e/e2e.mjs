@@ -191,7 +191,10 @@ await check('выделенный текст — кнопки «Перевест
   const page = await connect((t) => t.url === FIXTURE);
   try {
     await page.evaluate("(() => { const p = document.querySelector('main p') || document.querySelector('p'); const r = document.createRange(); r.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(r); document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); })()");
-    await waitFor(() => page.evaluate("!!document.querySelector('rb-translate')"));
+    await waitFor(() => page.evaluate("!!document.querySelector('rb-translate')")).catch(async (error) => {
+      const state = await page.evaluate("({url:location.href,selected:getSelection()?.toString().length,bridge:typeof window.__rbTranslateText,ready:document.readyState})");
+      throw new Error(`${error.message}; состояние страницы: ${JSON.stringify(state)}`);
+    });
     const buttons = await page.evaluate("[...document.querySelector('rb-translate').shadowRoot.querySelectorAll('.b button')].map((b) => b.className)");
     if (!buttons.includes('tr') || !buttons.includes('co') || !buttons.includes('se')) throw new Error('нет кнопок: ' + buttons.join(','));
     // «Искать в интернете» открывает новую вкладку с поисковиком из настроек
@@ -236,6 +239,8 @@ await check('закрытые вкладки и группы сохраняют�
   await ui.evaluate("document.querySelector('.alltabs-row.recently-closed').click()");
   await waitFor(() => ui.evaluate(`activeTab().url === ${JSON.stringify(FIXTURE)} && !activeTab().loading && !!activeTab().group`));
   if (await ui.evaluate(`S.groups.find((group) => group.id === ${groupId})?.name`) !== 'E2E Group') throw new Error('повторно открытая вкладка не вернула свою группу');
+  await ui.evaluate('send("close_tab", { id: S.active })');
+  await waitFor(() => ui.evaluate('S.tabs.length === 1'));
 });
 
 await check('меню «⋯» открывается поверх страницы', async () => {
@@ -297,7 +302,7 @@ await check('обои меняются', async () => {
 
 await check('настройка фотообоев предлагает предпросмотр, готово и отмену', async () => {
   await ui.evaluate("ui.wallpaperAdjustment({ id: 'e2e-preview', url: 'http://rb.localhost/wallpaper/default', previous: 'mono', fit: 'cover' })");
-  await waitFor(() => ui.evaluate("!!document.querySelector('.wall-adjust[role=dialog]')"));
+  await waitFor(() => ui.evaluate("!!document.querySelector('.wall-adjust-card[role=dialog]')"));
   await ui.evaluate("document.querySelector('.wall-adjust-fit button:nth-child(2)').click()");
   if (await ui.evaluate("document.querySelector('.wall-adjust-preview img').style.objectFit") !== 'contain') throw new Error('режим показа целого фото не применился');
   await ui.evaluate("document.querySelector('.wall-adjust-actions .primary').click(); send('set', { key: 'wallpaper_fit', value: 'cover' })");
