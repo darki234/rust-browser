@@ -67,7 +67,7 @@ fn preset(name: &str, keywords: &str, home_url: &str, search_url: &str) -> Searc
 pub fn default_search_shortcuts() -> Vec<SearchShortcut> {
     vec![
         preset("ВКонтакте", "вк, вконтакте, vk, vkontakte", "https://vk.com/", "https://vk.com/search?c[q]={query}"),
-        preset("YouTube", "ютуб, ьтуб, ютубе, ютюб, youtube, youtube.com", "https://www.youtube.com/", "https://www.youtube.com/results?search_query={query}"),
+        preset("YouTube", "ютуб, ютубе, ютюб, youtube, youtube.com", "https://www.youtube.com/", "https://www.youtube.com/results?search_query={query}"),
         preset("Google", "гугл, google", "https://www.google.com/", "https://www.google.com/search?q={query}"),
         preset("Яндекс", "яндекс, yandex", "https://yandex.ru/", "https://yandex.ru/search/?text={query}"),
         preset("DuckDuckGo", "duckduckgo, дакдакго", "https://duckduckgo.com/", "https://duckduckgo.com/?q={query}"),

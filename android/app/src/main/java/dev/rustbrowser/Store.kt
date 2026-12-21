@@ -40,7 +40,7 @@ private fun shortcut(name: String, words: String, home: String, search: String =
 
 fun defaultSearchShortcuts() = listOf(
     shortcut("ВКонтакте", "вк, вконтакте, vk, vkontakte", "https://vk.com/", "https://vk.com/search?c[q]={query}"),
-    shortcut("YouTube", "ютуб, ьтуб, ютубе, ютюб, youtube, youtube.com", "https://www.youtube.com/", "https://www.youtube.com/results?search_query={query}"),
+    shortcut("YouTube", "ютуб, ютубе, ютюб, youtube, youtube.com", "https://www.youtube.com/", "https://www.youtube.com/results?search_query={query}"),
     shortcut("Google", "гугл, google", "https://www.google.com/", "https://www.google.com/search?q={query}"),
     shortcut("Яндекс", "яндекс, yandex", "https://yandex.ru/", "https://yandex.ru/search/?text={query}"),
     shortcut("DuckDuckGo", "duckduckgo, дакдакго", "https://duckduckgo.com/", "https://duckduckgo.com/?q={query}"),
@@ -124,10 +124,32 @@ private fun isAdjacentTransposition(input: String, alias: String): Boolean {
     return different[1] == i + 1 && input[i] == alias[i + 1] && input[i + 1] == alias[i]
 }
 
-/** Замены/пропуски ищем только у маркеров от пяти букв — чтобы «king» не стало Bing. */
+/** Координаты физической клавиши в русской раскладке со смещением рядов. */
+private fun russianKeyPosition(key: Char): Pair<Int, Int>? {
+    val index = RU_LAYOUT_KEYS.indexOf(key)
+    if (index < 0) return null
+    val row = when (index) { in 0..11 -> 0; in 12..22 -> 1; else -> 2 }
+    val column = when (row) { 0 -> index; 1 -> index - 12; else -> index - 23 }
+    return row to (column * 2 + row)
+}
+
+/** Одна русская опечатка по соседней клавише; короткие латинские слова не угадываем. */
+private fun nearbyRussianKeyTypo(input: String, alias: String): Boolean {
+    if (input.length != alias.length || !input.all { it in RU_LAYOUT_KEYS } || !alias.all { it in RU_LAYOUT_KEYS }) return false
+    val different = input.indices.filter { input[it] != alias[it] }
+    if (different.size != 1) return false
+    val i = different[0]
+    val a = russianKeyPosition(input[i]) ?: return false
+    val b = russianKeyPosition(alias[i]) ?: return false
+    val rowGap = kotlin.math.abs(a.first - b.first)
+    val columnGap = kotlin.math.abs(a.second - b.second)
+    return rowGap == 0 && columnGap <= 4 || rowGap == 1 && columnGap <= 3
+}
+
+/** Замены/пропуски ищем только у маркеров от пяти букв — с защитой коротких слов. */
 private fun shortcutTypoDistance(input: String, alias: String): Int? {
     val maxLength = maxOf(input.length, alias.length)
-    if (maxLength <= 4) return if (isAdjacentTransposition(input, alias)) 1 else null
+    if (maxLength <= 4) return if (isAdjacentTransposition(input, alias) || nearbyRussianKeyTypo(input, alias)) 1 else null
     val allowed = if (maxLength <= 10) 1 else 2
     val distance = shortcutEditDistance(input, alias)
     return distance.takeIf { it in 1..allowed }

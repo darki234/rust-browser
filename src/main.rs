@@ -7425,12 +7425,42 @@ fn is_adjacent_transposition(input: &str, alias: &str) -> bool {
     different[1] == i + 1 && a[i] == b[i + 1] && a[i + 1] == b[i]
 }
 
-/// Короткие слова допускают только перестановку соседних букв. Обычные замены
-/// начинаются с пяти букв, чтобы слово вроде «king» не превратилось в поиск Bing.
+/// Буква → позиция физической клавиши (ряды смещены относительно друг друга).
+fn keyboard_key_position(key: char, layout: &str) -> Option<(i32, i32)> {
+    let index = layout.chars().position(|c| c == key)?;
+    let (row, column) = match index {
+        0..=11 => (0, index),
+        12..=22 => (1, index - 12),
+        _ => (2, index - 23),
+    };
+    let stagger = match row { 0 => 0, 1 => 1, _ => 2 };
+    Some((row, column as i32 * 2 + stagger))
+}
+
+/// На коротком русском маркере разрешаем только замену соседней клавишей
+/// (включая «ю» ↔ «ь»), но не подменяем похожими латинскими обычные слова вроде king.
+fn nearby_russian_key_typo(input: &str, alias: &str) -> bool {
+    if !input.chars().all(|c| RU_LAYOUT_KEYS.contains(c))
+        || !alias.chars().all(|c| RU_LAYOUT_KEYS.contains(c))
+    { return false; }
+    let a: Vec<char> = input.chars().collect();
+    let b: Vec<char> = alias.chars().collect();
+    if a.len() != b.len() { return false; }
+    let different: Vec<usize> = a.iter().zip(&b).enumerate().filter_map(|(i, (x, y))| (x != y).then_some(i)).collect();
+    if different.len() != 1 { return false; }
+    let Some((ar, ac)) = keyboard_key_position(a[different[0]], RU_LAYOUT_KEYS) else { return false };
+    let Some((br, bc)) = keyboard_key_position(b[different[0]], RU_LAYOUT_KEYS) else { return false };
+    let row_gap = (ar - br).abs();
+    let column_gap = (ac - bc).abs();
+    (row_gap == 0 && column_gap <= 4) || (row_gap == 1 && column_gap <= 3)
+}
+
+/// Короткие слова допускают только соседнюю перестановку или русскую клавиатурную
+/// опечатку. Для более длинных маркеров — ограниченное расстояние редактирования.
 fn shortcut_typo_distance(input: &str, alias: &str) -> Option<usize> {
     let max_len = input.chars().count().max(alias.chars().count());
     if max_len <= 4 {
-        return is_adjacent_transposition(input, alias).then_some(1);
+        return (is_adjacent_transposition(input, alias) || nearby_russian_key_typo(input, alias)).then_some(1);
     }
     let allowed = if max_len <= 10 { 1 } else { 2 };
     let distance = shortcut_edit_distance(input, alias);
@@ -7665,6 +7695,11 @@ mod tests {
     fn smart_search_repairs_shortcut_typos_and_keyboard_layout_without_false_positives() {
         let home = "https://www.youtube.com/";
         let search = |query: &str| format!("https://www.youtube.com/results?search_query={}", percent_encode(query));
+        let user_filter = store::SearchShortcut {
+            name: "Видео".into(), keywords: vec!["ютуб".into()], home_url: home.into(),
+            search_url: "https://www.youtube.com/results?search_query={query}".into(), enabled: true,
+        };
+        assert_eq!(to_url_with_shortcuts("ьтуб", DDG, std::slice::from_ref(&user_filter)), home); // исправляет и пользовательский маркер
         assert_eq!(to_url("ьтуб", DDG), home); // в «ютуб» ошибочно набрали «ьтуб»
         assert_eq!(to_url("ьтуб братишкин", DDG), search("братишкин"));
         assert_eq!(to_url("братишкин ютбу", DDG), search("братишкин")); // соседние буквы переставлены
@@ -7675,6 +7710,7 @@ mod tests {
         assert_eq!(to_url("туба", DDG), format!("{DDG}{}", percent_encode("туба")));
         assert_eq!(to_url("мл", DDG), format!("{DDG}{}", percent_encode("мл"))); // не угадываем короткое «vk»
         assert_eq!(to_url("king", DDG), format!("{DDG}{}", percent_encode("king"))); // обычное слово не превращаем в «bing»
+        assert_eq!(to_url("bong", DDG), format!("{DDG}{}", percent_encode("bong")));
         assert_eq!(to_url("обычный запрос", DDG), format!("{DDG}{}", percent_encode("обычный запрос")));
     }
 
