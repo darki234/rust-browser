@@ -7376,30 +7376,119 @@ fn serve_local(path: &str, range: Option<&str>) -> wry::http::Response<std::borr
     }
 }
 
-/// Подбирает самый длинный совпавший пользовательский маркер. Остальные слова остаются
-/// поисковым запросом: «ютуб братишкин канал» ищет на YouTube именно канал Братишкина.
+// Раскладки стандартной русской ЙЦУКЕН и английской QWERTY, по одинаковым клавишам.
+const EN_LAYOUT_KEYS: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+const RU_LAYOUT_KEYS: &str = "йцукенгшщзхъфывапролджэячсмитьбюё";
+
+/// Переключает один токен в соседнюю клавиатурную раскладку. Это ловит, например,
+/// «нщгефиу» вместо youtube; смешанные слова и цифры не считаются раскладкой.
+fn keyboard_layout_swap(word: &str) -> Option<String> {
+    let from = if word.chars().all(|c| RU_LAYOUT_KEYS.contains(c)) {
+        RU_LAYOUT_KEYS
+    } else if word.chars().all(|c| EN_LAYOUT_KEYS.contains(c)) {
+        EN_LAYOUT_KEYS
+    } else {
+        return None;
+    };
+    let to = if from == RU_LAYOUT_KEYS { EN_LAYOUT_KEYS } else { RU_LAYOUT_KEYS };
+    word.chars().map(|c| from.chars().position(|key| key == c).and_then(|i| to.chars().nth(i))).collect()
+}
+
+/// Ограниченное Damerau–Levenshtein: учитывает замену, пропуск, лишний символ
+/// и перестановку соседних букв как одну ошибку.
+fn shortcut_edit_distance(left: &str, right: &str) -> usize {
+    let a: Vec<char> = left.chars().collect();
+    let b: Vec<char> = right.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() { row[0] = i; }
+    for j in 0..=b.len() { d[0][j] = j; }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+/// Перестановка ровно двух соседних букв безопасна и для коротких маркеров («ютбу» → «ютуб»).
+fn is_adjacent_transposition(input: &str, alias: &str) -> bool {
+    let a: Vec<char> = input.chars().collect();
+    let b: Vec<char> = alias.chars().collect();
+    if a.len() != b.len() { return false; }
+    let different: Vec<usize> = a.iter().zip(&b).enumerate().filter_map(|(i, (x, y))| (x != y).then_some(i)).collect();
+    if different.len() != 2 { return false; }
+    let i = different[0];
+    different[1] == i + 1 && a[i] == b[i + 1] && a[i + 1] == b[i]
+}
+
+/// Короткие слова допускают только перестановку соседних букв. Обычные замены
+/// начинаются с пяти букв, чтобы слово вроде «king» не превратилось в поиск Bing.
+fn shortcut_typo_distance(input: &str, alias: &str) -> Option<usize> {
+    let max_len = input.chars().count().max(alias.chars().count());
+    if max_len <= 4 {
+        return is_adjacent_transposition(input, alias).then_some(1);
+    }
+    let allowed = if max_len <= 10 { 1 } else { 2 };
+    let distance = shortcut_edit_distance(input, alias);
+    (distance > 0 && distance <= allowed).then_some(distance)
+}
+
+/// Сначала предпочитает полный (длинный) маркер, затем точность: точное совпадение,
+/// другая раскладка, одна близкая опечатка. Это не даёт короткому префиксу заслонить фразу.
+/// Нечёткое совпадение разрешено только у одного слова маркера за раз.
 fn smart_search_url(input: &str, shortcuts: &[store::SearchShortcut]) -> Option<String> {
     let words: Vec<&str> = input.split_whitespace().collect();
     let normalized: Vec<String> = words.iter().map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).collect();
-    let mut best: Option<(&store::SearchShortcut, usize, usize)> = None;
+    // (фильтр, начало, число слов, цена исправления, длина маркера)
+    let mut best: Option<(&store::SearchShortcut, usize, usize, usize, usize)> = None;
     for shortcut in shortcuts.iter().filter(|shortcut| shortcut.enabled) {
         for keyword in &shortcut.keywords {
             let alias: Vec<String> = keyword.split_whitespace()
                 .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+                .filter(|word| !word.is_empty())
                 .collect();
             let count = alias.len();
             if count == 0 || count > words.len() { continue; }
+            let alias_chars = alias.iter().map(|word| word.chars().count()).sum();
             for start in 0..=words.len() - count {
-                if normalized[start..start + count] != alias { continue; }
+                let mut quality = 0usize;
+                let mut typo_words = 0;
+                let mut matches = true;
+                for (typed, expected) in normalized[start..start + count].iter().zip(&alias) {
+                    if typed == expected { continue; }
+                    let can_be_layout = typed.chars().count() >= 4 && expected.chars().count() >= 4;
+                    if can_be_layout && (keyboard_layout_swap(typed).as_deref() == Some(expected.as_str())
+                        || keyboard_layout_swap(expected).as_deref() == Some(typed.as_str()))
+                    {
+                        quality += 1;
+                    } else if let Some(distance) = shortcut_typo_distance(typed, expected) {
+                        typo_words += 1;
+                        quality += 2 + distance;
+                    } else {
+                        matches = false;
+                        break;
+                    }
+                }
+                if !matches || typo_words > 1 { continue; }
                 let better = match best {
                     None => true,
-                    Some((_, old_start, old_count)) => count > old_count || (count == old_count && start < old_start),
+                    Some((_, old_start, old_count, old_quality, old_chars)) => {
+                        count > old_count
+                            || count == old_count && (quality < old_quality
+                                || quality == old_quality && (alias_chars > old_chars
+                                    || alias_chars == old_chars && start < old_start))
+                    }
                 };
-                if better { best = Some((shortcut, start, count)); }
+                if better { best = Some((shortcut, start, count, quality, alias_chars)); }
             }
         }
     }
-    let (shortcut, start, count) = best?;
+    let (shortcut, start, count, _, _) = best?;
+    // Убираем исходный маркер даже если в нём была опечатка: остальные слова не меняются.
     let query = words.iter().take(start).chain(words.iter().skip(start + count)).copied().collect::<Vec<_>>().join(" ");
     if query.is_empty() || shortcut.search_url.is_empty() {
         Some(shortcut.home_url.clone())
@@ -7570,6 +7659,22 @@ mod tests {
         );
         // Обычные запросы, в которых нет ключевого сервиса, идут в выбранный поисковик.
         assert_eq!(to_url("братишкин канал", DDG), format!("{DDG}{}", percent_encode("братишкин канал")));
+    }
+
+    #[test]
+    fn smart_search_repairs_shortcut_typos_and_keyboard_layout_without_false_positives() {
+        let home = "https://www.youtube.com/";
+        let search = |query: &str| format!("https://www.youtube.com/results?search_query={}", percent_encode(query));
+        assert_eq!(to_url("ьтуб", DDG), home); // в «ютуб» ошибочно набрали «ьтуб»
+        assert_eq!(to_url("ьтуб братишкин", DDG), search("братишкин"));
+        assert_eq!(to_url("братишкин ютбу", DDG), search("братишкин")); // соседние буквы переставлены
+        assert_eq!(to_url("нщгефиу братишкин", DDG), search("братишкин")); // youtube в русской раскладке
+        assert_eq!(to_url("youtub братишкин", DDG), search("братишкин")); // пропущена буква
+        assert_eq!(to_url("ьту", DDG), format!("{DDG}{}", percent_encode("ьту")));
+        assert_eq!(to_url("туба", DDG), format!("{DDG}{}", percent_encode("туба")));
+        assert_eq!(to_url("мл", DDG), format!("{DDG}{}", percent_encode("мл"))); // не угадываем короткое «vk»
+        assert_eq!(to_url("king", DDG), format!("{DDG}{}", percent_encode("king"))); // обычное слово не превращаем в «bing»
+        assert_eq!(to_url("обычный запрос", DDG), format!("{DDG}{}", percent_encode("обычный запрос")));
     }
 
     #[test]

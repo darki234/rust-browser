@@ -40,7 +40,7 @@ private fun shortcut(name: String, words: String, home: String, search: String =
 
 fun defaultSearchShortcuts() = listOf(
     shortcut("ВКонтакте", "вк, вконтакте, vk, vkontakte", "https://vk.com/", "https://vk.com/search?c[q]={query}"),
-    shortcut("YouTube", "ютуб, ютубе, ютюб, youtube, youtube.com", "https://www.youtube.com/", "https://www.youtube.com/results?search_query={query}"),
+    shortcut("YouTube", "ютуб, ьтуб, ютубе, ютюб, youtube, youtube.com", "https://www.youtube.com/", "https://www.youtube.com/results?search_query={query}"),
     shortcut("Google", "гугл, google", "https://www.google.com/", "https://www.google.com/search?q={query}"),
     shortcut("Яндекс", "яндекс, yandex", "https://yandex.ru/", "https://yandex.ru/search/?text={query}"),
     shortcut("DuckDuckGo", "duckduckgo, дакдакго", "https://duckduckgo.com/", "https://duckduckgo.com/?q={query}"),
@@ -70,7 +70,68 @@ fun defaultSearchShortcuts() = listOf(
     shortcut("Microsoft Bing", "bing, бинг", "https://www.bing.com/", "https://www.bing.com/search?q={query}"),
 )
 
-private data class SearchMatch(val shortcut: SearchShortcut, val start: Int, val length: Int)
+private data class SearchMatch(
+    val shortcut: SearchShortcut,
+    val start: Int,
+    val length: Int,
+    val quality: Int,
+    val aliasChars: Int,
+)
+
+private const val EN_LAYOUT_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`"
+private const val RU_LAYOUT_KEYS = "йцукенгшщзхъфывапролджэячсмитьбюё"
+
+/** Переключает токен между русской ЙЦУКЕН и английской QWERTY раскладками. */
+private fun keyboardLayoutSwap(word: String): String? {
+    val from = when {
+        word.all { it in RU_LAYOUT_KEYS } -> RU_LAYOUT_KEYS
+        word.all { it in EN_LAYOUT_KEYS } -> EN_LAYOUT_KEYS
+        else -> return null
+    }
+    val to = if (from == RU_LAYOUT_KEYS) EN_LAYOUT_KEYS else RU_LAYOUT_KEYS
+    val converted = StringBuilder(word.length)
+    for (char in word) {
+        val index = from.indexOf(char)
+        if (index < 0) return null
+        converted.append(to[index])
+    }
+    return converted.toString()
+}
+
+/** Damerau–Levenshtein: соседняя перестановка, вставка, удаление и замена — по одной правке. */
+private fun shortcutEditDistance(left: String, right: String): Int {
+    val a = left.toCharArray()
+    val b = right.toCharArray()
+    val d = Array(a.size + 1) { IntArray(b.size + 1) }
+    for (i in 0..a.size) d[i][0] = i
+    for (j in 0..b.size) d[0][j] = j
+    for (i in 1..a.size) for (j in 1..b.size) {
+        val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+        d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+        if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+            d[i][j] = minOf(d[i][j], d[i - 2][j - 2] + 1)
+        }
+    }
+    return d[a.size][b.size]
+}
+
+/** Короткие слова разрешаем только с соседней перестановкой («ютбу» → «ютуб»). */
+private fun isAdjacentTransposition(input: String, alias: String): Boolean {
+    if (input.length != alias.length) return false
+    val different = input.indices.filter { input[it] != alias[it] }
+    if (different.size != 2) return false
+    val i = different[0]
+    return different[1] == i + 1 && input[i] == alias[i + 1] && input[i + 1] == alias[i]
+}
+
+/** Замены/пропуски ищем только у маркеров от пяти букв — чтобы «king» не стало Bing. */
+private fun shortcutTypoDistance(input: String, alias: String): Int? {
+    val maxLength = maxOf(input.length, alias.length)
+    if (maxLength <= 4) return if (isAdjacentTransposition(input, alias)) 1 else null
+    val allowed = if (maxLength <= 10) 1 else 2
+    val distance = shortcutEditDistance(input, alias)
+    return distance.takeIf { it in 1..allowed }
+}
 
 private fun validSearchShortcut(s: SearchShortcut): Boolean =
     s.name.isNotBlank() && s.name.length <= 50 && s.keywords.size <= 12 && s.keywords.any { it.isNotBlank() } &&
@@ -90,10 +151,38 @@ private fun smartSearchUrl(input: String, shortcuts: List<SearchShortcut>): Stri
             val alias = keyword.trim().split(Regex("\\s+")).map { it.trim { c -> !c.isLetterOrDigit() }.lowercase(java.util.Locale.ROOT) }.filter(String::isNotEmpty)
             val count = alias.size
             if (count == 0 || count > words.size) continue
+            val aliasChars = alias.sumOf { it.length }
             for (start in 0..(words.size - count)) {
-                if (normalized.subList(start, start + count) != alias) continue
+                var quality = 0
+                var typoWords = 0
+                var matches = true
+                for (offset in 0 until count) {
+                    val typed = normalized[start + offset]
+                    val expected = alias[offset]
+                    if (typed == expected) continue
+                    val canBeLayout = typed.length >= 4 && expected.length >= 4
+                    if (canBeLayout && (keyboardLayoutSwap(typed) == expected || keyboardLayoutSwap(expected) == typed)) {
+                        quality += 1
+                    } else {
+                        val distance = shortcutTypoDistance(typed, expected)
+                        if (distance == null) {
+                            matches = false
+                            break
+                        }
+                        typoWords++
+                        quality += 2 + distance
+                    }
+                }
+                if (!matches || typoWords > 1) continue
                 val old = best
-                if (old == null || count > old.length || count == old.length && start < old.start) best = SearchMatch(shortcut, start, count)
+                val better = when {
+                    old == null -> true
+                    count != old.length -> count > old.length
+                    quality != old.quality -> quality < old.quality
+                    aliasChars != old.aliasChars -> aliasChars > old.aliasChars
+                    else -> start < old.start
+                }
+                if (better) best = SearchMatch(shortcut, start, count, quality, aliasChars)
             }
         }
     }

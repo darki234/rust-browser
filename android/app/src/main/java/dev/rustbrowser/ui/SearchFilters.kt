@@ -38,7 +38,7 @@ fun SearchFiltersList(b: Browser, p: Palette) {
     var editing by remember { mutableStateOf<Pair<Int?, SearchShortcut?>?>(null) }
     Column(Modifier.fillMaxSize().background(p.bg)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Ключевое слово ведёт на сайт. Для поиска на нём добавьте шаблон с {query}.", color = p.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text("Ключевые слова ведут на сайт; близкие опечатки и неверная раскладка тоже распознаются. Для поиска используйте {query}.", color = p.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = { editing = null to null }) { Text("Добавить", color = p.accent) }
         }
         LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
