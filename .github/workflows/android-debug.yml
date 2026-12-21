@@ -6,7 +6,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -30,6 +30,13 @@ jobs:
           test -n "$version"
           mkdir -p dist
           cp android/app/build/outputs/apk/debug/app-debug.apk "dist/Alloy-${version}-android-debug.apk"
+      - name: Publish v0.6.5 test APK to GitHub release
+        if: github.event.head_commit.message == 'Publish Android 0.6.5 debug APK'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit v0.6.5 --notes-file docs/release-0.6.5.md --repo "$GITHUB_REPOSITORY"
+          gh release upload v0.6.5 dist/Alloy-0.6.5-android-debug.apk --repo "$GITHUB_REPOSITORY" --clobber
       - uses: actions/upload-artifact@v4
         with:
           name: android-debug-apk
