@@ -1,0 +1,39 @@
+name: Android debug APK
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Name APK with app version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)"/\1/p' android/app/build.gradle.kts | head -n1)
+          test -n "$version"
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/Alloy-${version}-android-debug.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: dist/Alloy-*-android-debug.apk
+          if-no-files-found: error
+          retention-days: 7
