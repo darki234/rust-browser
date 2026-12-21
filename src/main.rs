@@ -7381,7 +7381,7 @@ const EN_LAYOUT_KEYS: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
 const RU_LAYOUT_KEYS: &str = "йцукенгшщзхъфывапролджэячсмитьбюё";
 
 /// Переключает один токен в соседнюю клавиатурную раскладку. Это ловит, например,
-/// «нщгегиву» вместо youtube; смешанные слова и цифры не считаются раскладкой.
+/// «нщгегиу» вместо youtube; смешанные слова и цифры не считаются раскладкой.
 fn keyboard_layout_swap(word: &str) -> Option<String> {
     let from = if word.chars().all(|c| RU_LAYOUT_KEYS.contains(c)) {
         RU_LAYOUT_KEYS
@@ -7668,7 +7668,7 @@ mod tests {
         assert_eq!(to_url("ьтуб", DDG), home); // в «ютуб» ошибочно набрали «ьтуб»
         assert_eq!(to_url("ьтуб братишкин", DDG), search("братишкин"));
         assert_eq!(to_url("братишкин ютбу", DDG), search("братишкин")); // соседние буквы переставлены
-        assert_eq!(to_url("нщгегиву братишкин", DDG), search("братишкин")); // youtube в русской раскладке
+        assert_eq!(to_url("нщгегиу братишкин", DDG), search("братишкин")); // youtube в русской раскладке
         assert_eq!(to_url("youtub братишкин", DDG), search("братишкин")); // пропущена буква
         assert_eq!(to_url("bign", DDG), "https://www.bing.com/"); // короткая перестановка соседних букв
         assert_eq!(to_url("ьту", DDG), format!("{DDG}{}", percent_encode("ьту")));
