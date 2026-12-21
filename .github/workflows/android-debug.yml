@@ -30,13 +30,26 @@ jobs:
           test -n "$version"
           mkdir -p dist
           cp android/app/build/outputs/apk/debug/app-debug.apk "dist/Alloy-${version}-android-debug.apk"
-      - name: Publish v0.6.5 test APK to GitHub release
-        if: startsWith(github.event.head_commit.message, 'Publish Android 0.6.5 debug APK')
+      - name: Publish Android APK to GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
-          gh release edit v0.6.5 --notes-file docs/release-0.6.5.md --repo "$GITHUB_REPOSITORY"
-          gh release upload v0.6.5 dist/Alloy-0.6.5-android-debug.apk --repo "$GITHUB_REPOSITORY" --clobber
+          apk="dist/Alloy-${TAG#v}-android-debug.apk"
+          # Windows creates the release after its tests pass. This job may finish first,
+          # so wait for that release rather than racing it or publishing an untested release.
+          for attempt in $(seq 1 30); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$TAG" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+              exit $?
+            fi
+            echo "Waiting for Windows release $TAG ($attempt/30)..."
+            sleep 20
+          done
+          echo "Release $TAG was not created by the Windows workflow; APK not published."
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: android-debug-apk

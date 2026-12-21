@@ -44,7 +44,7 @@
 
 Скачайте `RustBrowser-Setup-<версия>.exe` со страницы [Releases](https://github.com/darki234/rust-browser/releases) и запустите. Права администратора не нужны: браузер ставится для текущего пользователя в `%LOCALAPPDATA%\Programs\Rust Browser`, удаляется через «Параметры → Приложения». Если на компьютере нет движка Microsoft Edge WebView2, установщик скачает его сам. Новые версии браузер получает с GitHub автоматически.
 
-Для Android — `RustBrowser-<версия>.apk` там же.
+Для Android — тестовый APK `Alloy-<версия>-android-debug.apk` со страницы Releases. Он подписан debug-ключом и не подходит для обновления поверх APK с другой подписью или для публикации в Google Play.
 
 ### Выпуск новой версии
 

@@ -321,9 +321,18 @@ class Browser(private val activity: MainActivity, val store: Store) {
             displayZoomControls = false
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // Web pages never need the app's local files or content providers. Keep the
+            // WebView boundary narrow even if a site tries to navigate to a file:// URL.
+            allowFileAccess = false
+            allowContentAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             mediaPlaybackRequiresUserGesture = false
             if (tab.incognito) cacheMode = WebSettings.LOAD_NO_CACHE
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
+            WebSettingsCompat.setSafeBrowsingEnabled(wv.settings, true)
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, store.darkSites)
@@ -438,8 +447,10 @@ class Browser(private val activity: MainActivity, val store: Store) {
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val uri = request.url
-            when (uri.scheme) {
-                "http", "https", "about", "data", "javascript", "blob", "file" -> return false
+            when (uri.scheme?.lowercase()) {
+                "http", "https", "about", "blob" -> return false
+                // Не допускаем выполнение скриптов и доступ к локальным файлам через ссылку.
+                "javascript", "data", "file", "content" -> return true
             }
             // tel:, mailto:, intent://, market:// — в своё приложение
             return runCatching {
@@ -448,7 +459,9 @@ class Browser(private val activity: MainActivity, val store: Store) {
                 try {
                     activity.startActivity(intent)
                 } catch (_: ActivityNotFoundException) {
-                    intent.getStringExtra("browser_fallback_url")?.let { view.loadUrl(it) }
+                    intent.getStringExtra("browser_fallback_url")
+                        ?.takeIf { Uri.parse(it).scheme?.lowercase() in setOf("http", "https") }
+                        ?.let { view.loadUrl(it) }
                 }
                 true
             }.getOrDefault(true)

@@ -16,6 +16,8 @@ function h(tag, attrs = {}, ...kids) {
     else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
     else el.setAttribute(key, value === true ? '' : value);
   }
+  // Icon-only controls already have a localized title; expose it as the stable accessible name too.
+  if (tag === 'button' && !attrs['aria-label'] && attrs.title) el.setAttribute('aria-label', attrs.title);
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
   return el;
 }
