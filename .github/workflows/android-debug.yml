@@ -31,7 +31,7 @@ jobs:
           mkdir -p dist
           cp android/app/build/outputs/apk/debug/app-debug.apk "dist/Alloy-${version}-android-debug.apk"
       - name: Publish v0.6.5 test APK to GitHub release
-        if: github.event.head_commit.message == 'Publish Android 0.6.5 debug APK'
+        if: startsWith(github.event.head_commit.message, 'Publish Android 0.6.5 debug APK')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
