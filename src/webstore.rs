@@ -61,7 +61,7 @@ pub fn store_id(url: &str) -> Option<String> {
         "chrome.google.com" => path.strip_prefix("webstore/detail/")?,
         _ => return None,
     };
-    detail.split('/').filter(|part| valid_id(part)).last().map(str::to_string)
+    detail.split('/').filter(|part| valid_id(part)).next_back().map(str::to_string)
 }
 
 /// id из открытого ключа расширения: первые 16 байт SHA-256, цифры 0–f заменены буквами a–p.
@@ -421,7 +421,7 @@ pub fn scan(profiles: &[PathBuf]) -> Vec<Found> {
             found.push(Found { id, name: info.name, version: info.version, folder: version_dir });
         }
     }
-    found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    found.sort_by_key(|a| a.name.to_lowercase());
     found
 }
 

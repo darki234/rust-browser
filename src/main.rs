@@ -177,6 +177,8 @@ pub enum UserEvent {
     /// Расширение удалено или включено — перечитать список.
     ExtChanged,
     ExtPopupShow,
+    /// Окно popup расширения закончилось загружаться и готово к показу.
+    ExtPopupReady,
     /// Снимок вкладки, с которой ушли, — для предпросмотра при наведении.
     TabShot(u32, Option<Vec<u8>>),
     /// Снять вкладку, если она всё ещё на экране.
@@ -1709,15 +1711,6 @@ impl App {
     }
 
     fn activate(&mut self, id: u32) {
-        // уходим с вкладки — её снимок для предпросмотра при наведении
-        if self.active != id {
-            if let Some(webview) = self.active_webview() {
-                let (proxy, old) = (self.proxy.clone(), self.active);
-                platform::capture(webview, move |bytes| {
-                    let _ = proxy.send_event(UserEvent::TabShot(old, bytes));
-                });
-            }
-        }
         let Some(tab) = self.tab(id) else { return };
         let lazy_url = (tab.webview.is_none() && !tab.url.is_empty()).then(|| tab.url.clone());
         self.set_active(id);
@@ -2116,6 +2109,8 @@ impl App {
                 }
             },
             UserEvent::PageFocused(id) => {
+                self.close_ext_popup();
+                let _ = self.ui.evaluate_script("if (menuKind === 'ext') menuKind = null");
                 // щелчок по живой странице вокруг библиотеки или меню закрывает их, как раньше по затемнению
                 if self.hub_shape.is_some() && self.overlay == Overlay::Full {
                     let _ = self.ui.evaluate_script("if (menuKind) closeMenu(); else closeHub()");
@@ -2150,7 +2145,7 @@ impl App {
             UserEvent::PageLang(id, lang) => {
                 if let Some(tab) = self.tab_mut(id) {
                     if tab.lang != lang {
-                        tab.lang = lang;
+                        tab.lang = lang.clone();
                         self.dirty = true;
                     }
                 }
@@ -2179,6 +2174,12 @@ impl App {
                 // замер не пришёл — всё равно показать
                 if let Some((webview, _, _)) = &self.ext_popup {
                     let _ = webview.set_visible(true);
+                }
+            }
+            UserEvent::ExtPopupReady => {
+                if let Some((webview, _, _)) = &self.ext_popup {
+                    let _ = webview.set_visible(true);
+                    self.measure_ext_popup();
                 }
             }
             UserEvent::ExtPopupSize(w, h) => self.resize_ext_popup(w, h),
@@ -2847,6 +2848,16 @@ impl App {
                     settings.wallpaper_dim = dim.min(85) as u32;
                 }
             }
+            "wallpaper_fit" => {
+                if matches!(value.as_str(), Some("cover" | "contain")) {
+                    settings.wallpaper_fit = value.as_str().unwrap_or("cover").to_string();
+                }
+            }
+            "wallpaper_position" => {
+                if let Some(position) = value.as_u64() {
+                    settings.wallpaper_position = position.min(100) as u32;
+                }
+            }
             _ => return,
         }
         self.store.save_settings();
@@ -3050,7 +3061,28 @@ impl App {
                     let ms = started.elapsed().as_millis() as u64;
                     let body = output.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
                     let field = |name: &str| body.lines().find_map(|l| l.strip_prefix(name)).unwrap_or("").to_string();
-                    let result = json!({ "cmd": "proxy_result", "ok": body.contains("ip="), "ms": ms, "loc": field("loc="), "ip": field("ip=") });
+                    let proxy_url = format!("{scheme}://{host}:{port}");
+                    let reachable = |url: &str| {
+                        std::process::Command::new("curl.exe")
+                            .args(["-I", "-L", "-s", "-m", "12", "-x", &proxy_url, "-o", "NUL", "-w", "%{http_code}", url])
+                            .creation_flags(0x0800_0000)
+                            .output()
+                            .ok()
+                            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u16>().ok())
+                            .is_some_and(|code| (200..500).contains(&code))
+                    };
+                    let youtube = reachable("https://www.youtube.com/");
+                    let vk = reachable("https://vk.com/");
+                    let ok = body.contains("ip=") && youtube && vk;
+                    let result = json!({
+                        "cmd": "proxy_result",
+                        "ok": ok,
+                        "ms": ms,
+                        "loc": field("loc="),
+                        "ip": field("ip="),
+                        "youtube": youtube,
+                        "vk": vk,
+                    });
                     let _ = proxy.send_event(UserEvent::Ui(result.to_string()));
                 });
             }
@@ -3171,22 +3203,8 @@ impl App {
             }
             "translate" => {
                 let Some(tab) = self.active_tab() else { return };
-                // открытые раньше через translate.goog — вернуть настоящий адрес
-                if let Some(original) = untranslate_url(&tab.url) {
-                    self.navigate(self.active, &original);
-                    return;
-                }
-                let on = !tab.translated;
-                let script = if on { "window.__rbTrPage && __rbTrPage()" } else { "window.__rbTrRestore && __rbTrRestore()" };
-                if let Some(webview) = &tab.webview {
-                    let _ = webview.evaluate_script(script);
-                }
-                let active = self.active;
-                if let Some(tab) = self.tab_mut(active) {
-                    tab.translated = on;
-                    tab.tr_inflight = 0;
-                }
-                self.dirty = true;
+                let id = tab.id;
+                self.toggle_page_translation(id);
             }
             "dark_site" => {
                 // тёмная тема для сайта во вкладке: включить или выключить
@@ -3250,6 +3268,25 @@ impl App {
                 }
             }
             "prewarm_cancel" => self.prewarm = None,
+            "prewarm_tab" => {
+                let id = number("id") as u32;
+                let url = self.tab(id)
+                    .filter(|tab| tab.webview.is_none() && !tab.url.is_empty())
+                    .map(|tab| tab.url.clone());
+                if let Some(url) = url {
+                    let bounds = self.page_rect();
+                    if let Ok(webview) = build_tab(self, id, bounds) {
+                        let _ = webview.set_visible(false);
+                        let _ = webview.load_url(&url);
+                        if let Some(tab) = self.tab_mut(id) {
+                            tab.webview = Some(webview);
+                            tab.loading = true;
+                            tab.sleeping = false;
+                        }
+                        self.dirty = true;
+                    }
+                }
+            }
             "split" => {
                 // разделить экран: текущая вкладка слева, выбранная (или предыдущая) справа
                 let other = message["id"].as_u64().map(|v| v as u32).filter(|o| *o != self.active).or_else(|| {
@@ -3604,7 +3641,11 @@ impl App {
             // адресная строка
             "suggest" => {
                 let query = text("text");
-                let list = self.store.suggest(&query, 6);
+                let list = if self.store.settings.search_suggestions {
+                    self.store.suggest(&query, 6)
+                } else {
+                    Vec::new()
+                };
                 let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
                 // опечатка или не та раскладка — исправление досчитает фоновый поток
                 self.spell.ask(number("seq") as u64, &query);
@@ -4223,6 +4264,9 @@ impl App {
                 "theme": settings.theme,
                 "restoreSession": settings.restore_session,
                 "favbar": settings.favbar,
+                "searchSuggestions": settings.search_suggestions,
+                "keepLastTab": settings.keep_last_tab,
+                "autoTranslate": settings.auto_translate,
                 "sleepMinutes": settings.sleep_minutes,
                 "passwords": settings.passwords,
                 "efficiencyMode": settings.efficiency_mode,
@@ -4261,6 +4305,8 @@ impl App {
                 "defaultDownloadDir": default_download_dir(),
                 "wallpaper": settings.wallpaper,
                 "wallpaperDim": settings.wallpaper_dim,
+                "wallpaperFit": settings.wallpaper_fit,
+                "wallpaperPosition": settings.wallpaper_position,
                 "wallpaperUrl": format!("http://rb.localhost/wallpaper?v={}", settings.wallpaper_version),
                 "hasImage": wallpaper_file().is_some(),
             },
@@ -4528,6 +4574,24 @@ impl App {
 
     // ---------- тёмные сайты, перевод ----------
 
+
+    fn toggle_page_translation(&mut self, id: u32) {
+        let Some(tab) = self.tab(id) else { return };
+        if let Some(original) = untranslate_url(&tab.url) {
+            self.navigate(id, &original);
+            return;
+        }
+        let on = !tab.translated;
+        let script = if on { "window.__rbTrPage && __rbTrPage()" } else { "window.__rbTrRestore && __rbTrRestore()" };
+        if let Some(webview) = &tab.webview {
+            let _ = webview.evaluate_script(script);
+        }
+        if let Some(tab) = self.tab_mut(id) {
+            tab.translated = on;
+            tab.tr_inflight = 0;
+        }
+        self.dirty = true;
+    }
 
     /// Перерегистрирует скрипт тёмной темы во всех вкладках и сразу применяет его.
     fn apply_dark_sites(&mut self) {
@@ -5135,6 +5199,7 @@ impl App {
                 let network = proxy_config(&self.store.settings);
                 let popup = self.proxy.clone();
                 let (dark, inprivate, theme) = (self.dark(), self.inprivate, self.page_theme());
+                let ready = popup.clone();
                 let built = WebViewBuilder::new_with_web_context(&mut self.web_context)
                     .with_bounds(bounds)
                     .with_url(url)
@@ -5144,6 +5209,11 @@ impl App {
                     .with_browser_extensions_enabled(true)
                     .with_network(network)
                     .with_theme(theme)
+                    .with_on_page_load_handler(move |event, _| {
+                        if matches!(event, PageLoadEvent::Finished) {
+                            let _ = ready.send_event(UserEvent::ExtPopupReady);
+                        }
+                    })
                     .with_new_window_req_handler(move |url, _| {
                         let _ = popup.send_event(UserEvent::NewTabRequested(url, false));
                         NewWindowResponse::Deny
@@ -5157,13 +5227,14 @@ impl App {
         // показывается после первого замера — уже нужного размера, без прыжков
         let _ = webview.set_visible(false);
         self.ext_popup = Some((webview, right, top));
-        // окошко само подстраивается под содержимое, как в Chrome: меряем несколько раз, пока оно рисуется
+        // окошко само подстраивается под содержимое, как в Chrome: короткая задержка
+        // и два замера не блокируют вкладки и не создают всплеск нагрузки.
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(400));
+            std::thread::sleep(Duration::from_millis(700));
             let _ = proxy.send_event(UserEvent::ExtPopupShow);
         });
-        for delay in [40u64, 120, 300, 700, 1500] {
+        for delay in [80u64, 350] {
             let proxy = self.proxy.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(delay));
@@ -5183,8 +5254,11 @@ impl App {
     fn resize_ext_popup(&mut self, width: f64, height: f64) {
         let Some((webview, right, top)) = &self.ext_popup else { return };
         let (window_width, window_height) = window_size(&self.window);
-        let width = width.clamp(240.0, 800.0).min(window_width - 16.0);
-        let height = height.clamp(80.0, 600.0).min(window_height - top - 8.0);
+        // Popup не масштабируем под весь document size: это даёт размытый/растянутый
+        // кадр на системах с 125/150% scaling. Fixed max width и разумная высота
+        // повторяют реальный размер popup расширения в Chrome.
+        let width = width.clamp(240.0, 360.0).min(window_width - 16.0);
+        let height = height.clamp(120.0, 520.0).min(window_height - top - 8.0);
         let left = (right - width).max(8.0);
         let _ = webview.set_bounds(rect(left, *top, width, height));
         let _ = webview.set_visible(true);
@@ -5196,7 +5270,6 @@ impl App {
     fn close_ext_popup(&mut self) {
         if let Some((webview, _, _)) = self.ext_popup.take() {
             let _ = webview.set_visible(false);
-            let _ = webview.load_url("about:blank"); // скрипты расширения останавливаются
             platform::set_background(&webview, true);
             self.ext_popup_spare = Some(webview);
         }
@@ -6686,9 +6759,9 @@ fn unload(tab: &mut Tab) {
 /// Ближайшая к `from` вкладка (сначала справа, потом слева) не из группы `leaving`
 /// и не из свёрнутых групп; если таких нет — любая не из `leaving`. `groups` — группа каждой вкладки.
 fn nearest_outside(groups: &[u32], collapsed: &[u32], from: usize, leaving: u32) -> Option<usize> {
-    let order = (from + 1..groups.len()).chain((0..from.min(groups.len())).rev());
+    let mut order = (from + 1..groups.len()).chain((0..from.min(groups.len())).rev());
     let fits = |i: &usize| groups[*i] != leaving;
-    order.clone().filter(fits).find(|i| !collapsed.contains(&groups[*i])).or_else(|| order.filter(fits).next())
+    order.clone().find(|i| fits(i) && !collapsed.contains(&groups[*i])).or_else(|| order.find(fits))
 }
 
 /// Группа вкладки после перетаскивания между соседями с группами `before` и `after`
@@ -6793,7 +6866,7 @@ fn engine_args(proxy: Option<&wry::ProxyConfig>, process_limit: u32) -> String {
         // первые три — флаги wry (наши аргументы заменяют его набор), остальные — фоновые службы
         // Chromium, которые браузеру не нужны: перевод страниц, подсказки оптимизации, трансляция
         // на ТВ и запасной процесс страницы, который держится в памяти «на всякий случай»
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess --autoplay-policy=no-user-gesture-required",
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,Quic --autoplay-policy=no-user-gesture-required --proxy-bypass-list=<-loopback>;localhost;127.0.0.1;[::1] --webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy",
     );
     match proxy {
         Some(wry::ProxyConfig::Http(e)) => args.push_str(&format!(" --proxy-server=http://{}:{}", e.host, e.port)),
@@ -6898,8 +6971,48 @@ fn to_url(input: &str, search: &str) -> String {
     } else if !input.contains(' ') && (input.contains('.') || input.starts_with("localhost")) {
         format!("https://{input}")
     } else {
-        format!("{search}{}", percent_encode(input))
+        natural_search_url(input).unwrap_or_else(|| format!("{search}{}", percent_encode(input)))
     }
+}
+
+fn natural_search_url(input: &str) -> Option<String> {
+    let lower = input.to_lowercase();
+    let query = |words: &[&str]| {
+        let mut query = lower.clone();
+        for word in words {
+            query = query.replace(word, " ");
+        }
+        let cleaned = query.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!cleaned.is_empty()).then_some(cleaned)
+    };
+    if lower.contains("youtube") || lower.contains("ютуб") {
+        return query(&["youtube", "ютуб", "видео", "канал"])
+            .map_or_else(|| Some("https://www.youtube.com/".into()), |q| {
+                Some(format!("https://www.youtube.com/results?search_query={}", percent_encode(&q)))
+            });
+    }
+    if lower.contains("vk") || lower.contains("вк") || lower.contains("вконтакте") {
+        return query(&["vk", "вк", "вконтакте"])
+            .map_or_else(|| Some("https://vk.com/".into()), |q| {
+                Some(format!("https://vk.com/search?c[q]={}&c[section]=auto", percent_encode(&q)))
+            });
+    }
+    if lower.contains("telegram") || lower.contains("телеграм") {
+        return query(&["telegram", "телеграм"])
+            .map_or_else(|| Some("https://web.telegram.org/k/".into()), |q| {
+                Some(format!("https://web.telegram.org/k/#{}", percent_encode(&q)))
+            });
+    }
+    if lower.contains("deepseek") || lower.contains("дипсик") {
+        return Some("https://chat.deepseek.com/".into());
+    }
+    if lower.contains("gigachat") || lower.contains("гигачат") {
+        return Some("https://giga.chat/".into());
+    }
+    if lower.contains("chatgpt") || lower.contains("чатгпт") {
+        return Some("https://chatgpt.com/".into());
+    }
+    None
 }
 
 fn percent_encode(text: &str) -> String {
@@ -7122,6 +7235,9 @@ mod tests {
         let args = engine_args(Some(&proxy), 4);
         assert!(args.contains("--proxy-server=socks5://127.0.0.1:1080"));
         assert!(args.contains("--renderer-process-limit=4"));
+        assert!(args.contains("Quic"));
+        assert!(args.contains("<-loopback>"));
+        assert!(args.contains("disable_non_proxied_udp"));
         assert!(args.starts_with("--disable-features=msWebOOUI"));
         assert!(!engine_args(None, 0).contains("renderer-process-limit"));
     }

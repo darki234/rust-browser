@@ -34,8 +34,8 @@ pub fn is_blocked(url: &str) -> bool {
     let Some(host) = host_of(url) else {
         return false;
     };
-    let host = host.to_ascii_lowercase();
-    let mut candidate = host.as_str();
+    let lowercase = host.bytes().any(|byte| byte.is_ascii_uppercase()).then(|| host.to_ascii_lowercase());
+    let mut candidate = lowercase.as_deref().unwrap_or(host);
     loop {
         if domains().contains(candidate) {
             return true;

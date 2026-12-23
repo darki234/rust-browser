@@ -2113,7 +2113,16 @@ body.nt-minimal #widgets { display: none; }
 .exticon { display: block; border-radius: 4px; object-fit: contain; }
 .exticon.none { display: grid; place-items: center; color: var(--muted); }
 .ext-mi.off { opacity: .5; }
-.menu.extbox { padding: 0; overflow: hidden; min-width: 0; transition: width .18s var(--ease), height .18s var(--ease), left .18s var(--ease); }
+.menu.extbox {
+  padding: 0;
+  overflow: hidden;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  transition: width .18s var(--ease), height .18s var(--ease), left .18s var(--ease);
+}
 .extframe { width: 100%; height: 100%; }
 .ext-list { padding: 0 10px 8px; }
 .ext-row { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 6px 8px; border-radius: 10px; }

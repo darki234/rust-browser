@@ -1240,9 +1240,11 @@ pub fn stop(webview: &WebView) {
 }
 
 /// Фоновая вкладка: меньше памяти. Видимая: обычный режим.
-pub fn set_background(webview: &WebView, background: bool) {
-    let level = if background { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal };
-    let _ = webview.set_memory_usage_level(level);
+pub fn set_background(webview: &WebView, _background: bool) {
+    // Прячем вкладку без снижения памяти: Immediate MemoryUsageLevel::Low заметно
+    // тормозит возврат и может прерывать popup/контент расширений. Фоновый таймер
+    // сам выгружает или усыпляет вкладку по её таймингу.
+    let _ = webview.set_memory_usage_level(MemoryUsageLevel::Normal);
 }
 
 /// Усыпляет скрытую вкладку: скрипты и таймеры останавливаются, память освобождается.

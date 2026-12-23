@@ -47,6 +47,10 @@ pub struct Settings {
     pub blocked_total: u64,
     /// Идентификатор поисковой системы, см. ENGINES в main.rs.
     pub search: String,
+    /// Показывать подсказки истории и избранного при наборе адреса.
+    pub search_suggestions: bool,
+    /// Не закрывать окно браузера при закрытии последней вкладки.
+    pub keep_last_tab: bool,
     /// "system" | "light" | "dark"
     pub theme: String,
     /// Открывать вкладки прошлого сеанса при запуске.
@@ -129,6 +133,9 @@ pub struct Settings {
     pub wallpaper: String,
     /// Затемнение своего фото, 0–85 %, чтобы текст на нём читался.
     pub wallpaper_dim: u32,
+    /// Подгонка своего фото: cover растягивает с обрезкой, contain с полосами.
+    pub wallpaper_fit: String,
+    pub wallpaper_position: u32,
     /// Растёт при каждой смене фото: интерфейс не возьмёт старую картинку из кэша.
     pub wallpaper_version: u64,
     /// Какая версия uBlock Origin Lite установлена в профиль.
@@ -141,6 +148,8 @@ impl Default for Settings {
             adblock: true,
             blocked_total: 0,
             search: "google".to_string(),
+            search_suggestions: true,
+            keep_last_tab: true,
             theme: "system".to_string(),
             restore_session: true,
             favbar: false,
@@ -185,6 +194,8 @@ impl Default for Settings {
             sidebar_app: "notes".to_string(),
             wallpaper: "mono".to_string(),
             wallpaper_dim: 35,
+            wallpaper_fit: "cover".to_string(),
+            wallpaper_position: 50,
             wallpaper_version: 0,
             ubol_version: String::new(),
         }

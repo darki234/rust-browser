@@ -2,7 +2,10 @@
 //! занимают памяти, режим эффективности Windows (EcoQoS) для фоновых вкладок
 //! и работа от батареи.
 
-use std::{collections::HashMap, ffi::c_void};
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::c_void,
+};
 
 use webview2_com::{GetProcessExtendedInfosCompletedHandler, Microsoft::Web::WebView2::Win32::*};
 use windows::{
@@ -182,12 +185,15 @@ pub fn efficiency_plan(
     tab_pids: &[(bool, Vec<u32>)], // (вкладку нельзя замедлять, её процессы)
     enabled: bool,
 ) -> HashMap<u32, bool> {
-    let protected: Vec<u32> = tab_pids
+    let protected: HashSet<u32> = tab_pids
         .iter()
         .filter(|(keep, _)| *keep)
         .flat_map(|(_, pids)| pids.iter().copied())
         .collect();
-    let used_by_tabs: Vec<u32> = tab_pids.iter().flat_map(|(_, pids)| pids.iter().copied()).collect();
+    let used_by_tabs: HashSet<u32> = tab_pids
+        .iter()
+        .flat_map(|(_, pids)| pids.iter().copied())
+        .collect();
     renderers
         .iter()
         .map(|pid| {

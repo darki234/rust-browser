@@ -607,6 +607,14 @@ function makeTab(id) {
     h('span', { class: 'fav' }), h('span', { class: 'title' }), audio, close);
   node.dataset.id = id;
   node.addEventListener('pointerdown', (event) => { hidePeek(true); startTabDrag(event, id, node); });
+  let prewarmTimer = 0;
+  node.addEventListener('mouseenter', () => {
+    clearTimeout(prewarmTimer);
+    prewarmTimer = setTimeout(() => {
+      if (id !== S.active) send('prewarm_tab', { id });
+    }, 140);
+  });
+  node.addEventListener('mouseleave', () => clearTimeout(prewarmTimer));
   // наведение на вкладку — через мгновение карточка со снимком страницы
   node.addEventListener('mouseenter', () => schedulePeek(id, node));
   node.addEventListener('mouseleave', () => hidePeek());
@@ -1478,7 +1486,7 @@ function renderWallpaper() {
   const s = S.settings;
   let kind = s.wallpaper || 'mono';
   if (kind === 'image' ? !s.hasImage : !WALLS.some(([id]) => id === kind)) kind = 'mono';
-  const key = kind + '|' + s.wallpaperUrl + '|' + s.wallpaperDim;
+  const key = kind + '|' + s.wallpaperUrl + '|' + s.wallpaperDim + '|' + s.wallpaperFit + '|' + s.wallpaperPosition;
   if (key === wallKey) return updateLive();
   wallKey = key;
   document.body.dataset.wall = kind;
@@ -1488,6 +1496,8 @@ function renderWallpaper() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const wall = $('#wall');
   wall.style.setProperty('--dim', (s.wallpaperDim ?? 35) / 100);
+  wall.style.backgroundSize = s.wallpaperFit === 'contain' ? 'contain' : 'cover';
+  wall.style.backgroundPosition = `center ${s.wallpaperPosition ?? 50}%`;
   if (kind === 'image') {
     // показываем фото, только когда оно загрузилось, — без мигания пустого фона
     const img = new Image();
@@ -1503,7 +1513,7 @@ function renderWallpaper() {
   updateLive();
 }
 
-$('#wallbtn').addEventListener('click', () => openHub('settings'));
+$('#wallbtn').addEventListener('click', () => { settingsCat = 'look'; openHub('settings'); });
 
 // ---------- плитки стартовой: правка, удаление, порядок, размер ----------
 
@@ -2176,7 +2186,7 @@ async function showMenu(kind, nodes, place) {
   el.menu.replaceChildren(...nodes);
   menuItems = nodes.filter((n) => n.classList?.contains('mi') && !n.disabled);
   menuSel = -1;
-  await requestLayer('menu');
+  if (!fromHub) await requestLayer('menu');
   if (menuKind !== kind) return;
   el.catcher.classList.add('open');
   el.menu.style.left = el.menu.style.top = el.menu.style.right = el.menu.style.maxHeight = '';
@@ -2721,6 +2731,13 @@ function wallpaperSetting() {
   dim.addEventListener('input', () => set('wallpaper_dim', Number(dim.value)));
   const dimRow = setting('Затемнение фото', 'Чтобы часы и поиск хорошо читались',
     dim, h('button', { class: 'text-btn outline photo-remove', onclick: () => send('remove_wallpaper') }, 'Убрать фото'));
+  const fit = segmented([['cover', 'Заполнить'], ['contain', 'Вместить']], () => S.settings.wallpaperFit || 'cover', (value) => set('wallpaper_fit', value));
+  const position = h('input', { type: 'range', min: 0, max: 100, step: 1, class: 'range' });
+  position.addEventListener('input', () => set('wallpaper_position', Number(position.value)));
+  const fitRow = setting('Подгонка фото', 'Заполнение обрезает края, а вписывание показывает всё изображение',
+    fit);
+  const positionRow = setting('Положение кадра', 'Подвинуть фото по вертикали',
+    position);
   settingsUpdaters.push(() => {
     const s = S.settings;
     // то же правило, что и в renderWallpaper: незнакомое значение из старых настроек — это «Без узора»
@@ -2732,13 +2749,16 @@ function wallpaperSetting() {
     photo.querySelector('i').style.backgroundImage = s.hasImage ? `url("${s.wallpaperUrl}")` : '';
     photo.querySelector('span').textContent = s.hasImage ? 'Своё фото' : 'Загрузить фото';
     dim.value = s.wallpaperDim ?? 35;
+    position.value = s.wallpaperPosition ?? 50;
     dimRow.querySelector('.photo-remove').style.display = s.hasImage ? '' : 'none';
+    fitRow.style.display = s.hasImage ? '' : 'none';
+    positionRow.style.display = s.hasImage ? '' : 'none';
   });
   return h('div', {},
     h('div', { class: 'set wallset' },
       h('div', { class: 'label' }, 'Обои новой вкладки', h('small', {}, 'Готовый узор, живые узоры, своё фото или GIF')),
       h('div', { class: 'walls' }, ...tiles, photo)),
-    dimRow, always);
+    dimRow, fitRow, positionRow, always);
 }
 
 /** Кнопка настроек uBlock Origin Lite: его собственная страница во вкладке. */
@@ -2821,7 +2841,7 @@ function proxyCard() {
         result.className = 'proxy-result ' + (info.ok ? 'ok' : 'bad');
         result.textContent = info.ok
           ? `Работает · ${countryName(info.loc)} · ${(info.ms / 1000).toFixed(1).replace('.', ',')} с · внешний адрес ${info.ip}`
-          : 'Не отвечает — попробуйте другой прокси';
+          : `Проверка неполная · YouTube ${info.youtube ? 'доступен' : 'не отвечает'} · VK ${info.vk ? 'доступен' : 'не отвечает'} · внешний адрес ${info.ip || 'не определён'}`;
       };
       test.disabled = true;
       test.textContent = 'Проверяю…';
@@ -3189,6 +3209,11 @@ $('#scrim').addEventListener('mousedown', () => closeHub());
 // ---------- клавиатура ----------
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Delete' && activeTab() && !event.target.closest('input, textarea')) {
+    event.preventDefault();
+    send('close_tab', { id: S.active });
+    return;
+  }
   if (menuKind) {
     if (event.key === 'Escape') { closeMenu(); return; }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -3209,7 +3234,7 @@ document.addEventListener('keydown', (event) => {
 });
 window.addEventListener('contextmenu', (event) => {
   event.preventDefault();
-  const input = event.target.closest('input[type=text]');
+  const input = event.target.closest('input[type=text], input[type=password], input[type=search], textarea');
   if (input) openInputMenu(input, event.clientX, event.clientY);
 });
 
@@ -3470,16 +3495,20 @@ function openExtPopup(ext) {
     if (ext.options) send('ext_options', { id: ext.id });
     return;
   }
-  const box = h('div', { class: 'extframe' });
-  showMenu('ext', [box], () => {
-    const anchor = extbtn.getBoundingClientRect();
-    const right = Math.min(innerWidth - 8, anchor.right + 6);
-    const top = anchor.bottom + 8;
-    el.menu.classList.add('extbox');
-    Object.assign(el.menu.style, { left: right - 360 + 'px', top: top + 'px', width: '360px', height: '120px' });
-    send('ext_popup', { id: ext.id, right, top });
-  });
+  if (menuKind === 'ext') return closeMenu();
+  menuKind = 'ext';
+  const anchor = extbtn.getBoundingClientRect();
+  const right = Math.min(innerWidth - 8, anchor.right + 6);
+  const top = anchor.bottom + 8;
+  el.menu.classList.remove('open', 'closing', 'extbox');
+  el.menu.replaceChildren();
+  el.catcher.classList.remove('open');
+  send('ext_popup', { id: ext.id, right, top });
 }
+
+document.addEventListener('pointerdown', (event) => {
+  if (menuKind === 'ext' && !extbtn.contains(event.target)) closeMenu();
+}, true);
 
 function extPopupBox(r) {
   if (menuKind !== 'ext') return;
@@ -3721,6 +3750,7 @@ const MYBTN_PRESETS = [
   ['Яндекс Музыка', 'https://music.yandex.ru/'], ['VK Музыка', 'https://vk.com/audio'],
   ['YouTube Music', 'https://music.youtube.com/'], ['YouTube', 'https://www.youtube.com/'],
   ['Telegram', 'https://web.telegram.org/k/'], ['VK', 'https://vk.com/'], ['MAX', 'https://web.max.ru/'],
+  ['Поиск картинок', 'https://lens.google.com/'],
   ['ChatGPT', 'https://chatgpt.com/'], ['GigaChat', 'https://giga.chat/'], ['DeepSeek', 'https://chat.deepseek.com/'],
   ['Кинопоиск', 'https://www.kinopoisk.ru/'], ['Яндекс Почта', 'https://mail.yandex.ru/'],
   ['Gmail', 'https://mail.google.com/'], ['Переводчик', 'https://translate.yandex.ru/'],

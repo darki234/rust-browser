@@ -147,6 +147,25 @@ await check('у адресной строки есть своё меню', async
   await ui.evaluate('closeMenu()');
 });
 
+await check('ПКМ-меню поля не закрывает параметры', async () => {
+  await ui.evaluate("openHub('settings')");
+  await waitFor(() => ui.evaluate("hubSection === 'settings' && el.layer.classList.contains('open')"));
+  await ui.evaluate("openSettingsCat('general'); (() => { const input = el.hubq; const r = input.getBoundingClientRect(); input.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + r.height / 2 })); })()");
+  await waitFor(() => ui.evaluate("menuKind === 'input' && hubSection === 'settings'"));
+  await ui.evaluate('closeMenu()');
+  await waitFor(() => ui.evaluate("hubSection === 'settings' && el.layer.classList.contains('open')"));
+  await ui.evaluate('closeHub()');
+  await waitFor(() => ui.evaluate('!layerKind'));
+});
+
+await check('Delete закрывает вкладку вне поля ввода', async () => {
+  const before = await tabsCount();
+  await ui.evaluate("send('new_tab')");
+  await waitFor(async () => (await tabsCount()) === before + 1);
+  await ui.evaluate("document.activeElement?.blur?.(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))");
+  await waitFor(async () => (await tabsCount()) === before);
+});
+
 await check('подсказки не перезапускают анимацию при наборе', async () => {
   await ui.evaluate('el.url.focus(); el.url.select()');
   for (const ch of 'тест') {

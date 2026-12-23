@@ -167,7 +167,7 @@ fn fix_typo(token: &str) -> Option<String> {
         return None;
     };
     // короткое слово часто ещё не дописано — его не трогаем
-    if len < 5 || len > 18 || dict.contains_key(token) {
+    if !(5..=18).contains(&len) || dict.contains_key(token) {
         return None;
     }
     let alphabet: Vec<char> = alphabet.chars().collect();
@@ -183,7 +183,7 @@ fn fix_typo(token: &str) -> Option<String> {
     if let Some((_, word)) = best(&mut first.iter().cloned()) {
         return Some(word.to_string());
     }
-    if len >= 6 && len <= 12 {
+    if (6..=12).contains(&len) {
         let mut second = first.iter().flat_map(|w| edits(w, &alphabet));
         // вторая правка — только для частых слов: иначе находится что угодно
         if let Some((rank, word)) = best(&mut second) {

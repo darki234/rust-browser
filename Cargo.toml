@@ -1,6 +1,6 @@
 [package]
 name = "rust-browser"
-version = "0.5.1"
+version = "0.6.7"
 edition = "2021"
 
 [dependencies]
@@ -51,6 +51,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 winresource = "0.1"
 
 [profile.release]
-opt-level = "s"
-lto = true
+opt-level = 3
+codegen-units = 1
+lto = "fat"
 strip = true
