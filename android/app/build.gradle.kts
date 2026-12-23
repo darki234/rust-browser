@@ -12,8 +12,8 @@ android {
         applicationId = "dev.rustbrowser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.6.7"
+        versionCode = 8
+        versionName = "0.6.8"
     }
 
     signingConfigs {

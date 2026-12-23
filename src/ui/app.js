@@ -1117,7 +1117,11 @@ el.shield.addEventListener('click', () => {
 el.downloads.addEventListener('click', () => openHub('downloads'));
 el.hubbtn.addEventListener('click', () => openHub(hubSection || 'bookmarks'));
 $('#panelbtn').addEventListener('click', () => send('toggle_panel'));
-el.menubtn.addEventListener('click', () => (menuKind === 'main' ? closeMenu() : openMainMenu()));
+el.menubtn.addEventListener('click', () => {
+  closeMenu();
+  settingsCat = 'general';
+  openHub('settings');
+});
 
 // ---------- панель избранного ----------
 
@@ -3544,7 +3548,15 @@ function showExtMenu() {
 
 extbtn.addEventListener('click', () => {
   if (menuKind === 'extlist' || menuKind === 'ext') return closeMenu();
-  showExtMenu();
+  const exts = (S.extensions || []).filter((ext) => ext.enabled && ext.popup);
+  if (exts.length === 1) {
+    openExtPopup(exts[0]);
+  } else if (exts.length > 1) {
+    showExtMenu();
+  } else {
+    settingsCat = 'ext';
+    openHub('settings');
+  }
 });
 
 let extScanned = false;
